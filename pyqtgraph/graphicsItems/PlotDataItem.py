@@ -1570,16 +1570,14 @@ class PlotDataItem(GraphicsObject):
                     # np.searchsorted performs poorly when the array.dtype does not
                     # match the type of the value (float) being searched.
                     # see: https://github.com/pyqtgraph/pyqtgraph/pull/2719
-                    # x0 = np.searchsorted(x, view_range.left()) - ds
-                    x0 = bisect.bisect_left(x, view_range.left()) - ds
-                    # x0 = np.clip(x0, 0, len(x))
-                    x0 = fn.clip_scalar(x0, 0, len(x))  # workaround
-
-                    # x1 = np.searchsorted(x, view_range.right()) + ds
-                    x1 = bisect.bisect_left(x, view_range.right()) + ds
-                    # x1 = np.clip(x1, 0, len(x))
-                    x1 = fn.clip_scalar(x1, x0, len(x))
-                    x = x[x0:x1]
+                    # Center steps have one terminal x edge with no y sample.
+                    extra_edge = int(self.opts['stepMode'] == 'center')
+                    sample_count = len(x) - extra_edge
+                    x0 = bisect.bisect_left(x, view_range.left(), hi=sample_count) - ds
+                    x0 = fn.clip_scalar(x0, 0, sample_count)
+                    x1 = bisect.bisect_left(x, view_range.right(), hi=sample_count) + ds
+                    x1 = fn.clip_scalar(x1, x0, sample_count)
+                    x = x[x0:x1 + extra_edge]
                     y = y[x0:x1]
                     if connect is not None:
                         connect = connect[x0:x1]

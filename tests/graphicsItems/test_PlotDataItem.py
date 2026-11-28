@@ -210,6 +210,34 @@ def test_clipping():
 
     w.close()
 
+def test_clip_to_view_keeps_center_step_edges():
+    w = pg.PlotWidget()
+    w.disableAutoRange()
+    w.setXRange(-1, 11, padding=0)
+    x = np.array([0., 1., 3., 6., 10.])
+    y = np.array([2., 4., 6., 8.])
+    item = w.plot(x, y, stepMode='center', symbol='o')
+    item.setClipToView(True)
+
+    for left, right, start, stop in (
+        (1.25, 2.75, 1, 3),
+        (6.25, 9, 3, 4),
+        (-3, -2, 0, 1),
+        (12, 13, 3, 4),
+    ):
+        w.setXRange(left, right, padding=0)
+        display_x, display_y = item.getData()
+        np.testing.assert_array_equal(display_x, x[start:stop + 1])
+        np.testing.assert_array_equal(display_y, y[start:stop])
+        scatter_x, scatter_y = item.scatter.getData()
+        np.testing.assert_array_equal(scatter_x, (x[start:stop] + x[start + 1:stop + 1]) / 2)
+        np.testing.assert_array_equal(scatter_y, display_y)
+        assert not item.curve.getPath().isEmpty()
+
+    item.setData(x, y + 10)
+    np.testing.assert_array_equal(item.getData()[1], [18.])
+    w.close()
+
 def test_downsampling_with_connect():
     # Test that down sampling and view clipping works correctly when using the connect vector
     x = np.linspace(0.0, 7.0, num=1000)
