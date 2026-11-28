@@ -21,6 +21,9 @@ class LegendItem(GraphicsWidgetAnchor, GraphicsWidget):
     LegendItems are most commonly created by calling :meth:`PlotItem.addLegend
     <pyqtgraph.PlotItem.addLegend>`.
 
+    Hover over a standard item sample for a tooltip. Left-click the sample to
+    show or hide the corresponding plot item.
+
     Note that this item should *not* be added directly to a PlotItem (via
     :meth:`PlotItem.addItem <pyqtgraph.PlotItem.addItem>`). Instead, make it a
     direct descendant of the PlotItem::
@@ -351,6 +354,7 @@ class ItemSample(GraphicsWidget):
         self.item = item
         self.setFixedWidth(20)
         self.setFixedHeight(20)
+        self.setToolTip(self.tr("Left-click to show or hide this plot item."))
 
     def boundingRect(self):
         return QtCore.QRectF(0, 0, 20, 20)

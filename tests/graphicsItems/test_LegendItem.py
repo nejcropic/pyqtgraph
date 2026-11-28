@@ -1,4 +1,7 @@
+import pytest
+
 import pyqtgraph as pg
+from pyqtgraph.Qt import QtCore
 
 pg.mkQApp()
 
@@ -101,3 +104,25 @@ def test_legend_item_basics():
 
     legend.clear()
     assert legend.items == []
+
+
+# GraphicsScene handles clicks after Qt's native mouse dispatch ignores them.
+@pytest.mark.qt_log_ignore(r'Mouse event "Mouse(Press|Release)" not accepted by receiving widget')
+def test_legend_sample_visibility_hint(qtbot):
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    legend = widget.addLegend()
+    curve = widget.plot([1, 2], name='Curve')
+    sample, label = legend.items[0]
+    widget.show()
+    pg.mkQApp().processEvents()
+
+    assert sample.toolTip()
+    assert label.toolTip() == ''
+
+    position = widget.mapFromScene(sample.sceneBoundingRect().center())
+    for visible in (False, True):
+        with qtbot.waitSignal(legend.sigSampleClicked, timeout=1000) as signal:
+            qtbot.mouseClick(widget.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=position)
+        assert signal.args == [curve]
+        assert curve.isVisible() == visible

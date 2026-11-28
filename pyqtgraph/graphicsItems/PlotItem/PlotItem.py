@@ -9,6 +9,7 @@ import numpy as np
 
 from ... import functions as fn
 from ... import icons
+from ..._plotTheme import apply_plot_theme
 from ...Qt import QtCore, QtWidgets
 from ...WidgetGroup import WidgetGroup
 from ...widgets.FileDialog import FileDialog
@@ -136,6 +137,8 @@ class PlotItem(GraphicsWidget):
         viewBox: ViewBox | None = None,
         axisItems: dict[str, AxisItem] | None = None,
         enableMenu: bool = True,
+        *,
+        _theme=None,
         **kwargs
     ):  
         super().__init__(parent)
@@ -182,10 +185,12 @@ class PlotItem(GraphicsWidget):
         self.legend = None
 
         # Initialize axis items
+        self._theme = _theme
         self.axes = {}
         self.setAxisItems(axisItems)
 
-        self.titleLabel = LabelItem('', size='11pt', parent=self)
+        title_style = {} if _theme is None else {'color': _theme['foreground'], 'bold': True}
+        self.titleLabel = LabelItem('', size='11pt', parent=self, **title_style)
         self.layout_.addItem(self.titleLabel, 0, 1)
         self.setTitle(None)  ## hide
 
@@ -236,6 +241,8 @@ class PlotItem(GraphicsWidget):
             act = QtWidgets.QWidgetAction(self)
             act.setDefaultWidget(grp)
             sm.addAction(act)
+            apply_plot_theme(sm, self._theme)
+        apply_plot_theme(self.ctrlMenu, self._theme)
 
         self.stateGroup = WidgetGroup()
         for name, w in menuItems:
@@ -270,6 +277,9 @@ class PlotItem(GraphicsWidget):
 
         self.ctrl.maxTracesCheck.toggled.connect(self._handle_max_traces_toggle)
         self.ctrl.forgetTracesCheck.toggled.connect(self.updateDecimation)
+
+        if self._theme is not None and not axisItems:
+            self.showGrid(x=True, y=True, alpha=0.16)
         self.ctrl.maxTracesSpin.valueChanged.connect(self.updateDecimation)
 
         if labels is None:
@@ -374,7 +384,13 @@ class PlotItem(GraphicsWidget):
                         "and set[X/Y]Link."
                     )
             else:
-                axis = AxisItem(orientation=k, parent=self)
+                axis_style = {} if self._theme is None else {
+                    'pen': self._theme['axis'],
+                    'textPen': self._theme['foreground'],
+                }
+                axis = AxisItem(orientation=k, parent=self, **axis_style)
+                if self._theme is not None:
+                    axis.label.setDefaultTextColor(axis.textPen().color())
             
             # Set up new axis
             axis.linkToView(self.vb)
@@ -772,7 +788,13 @@ class PlotItem(GraphicsWidget):
           
         if clear:
             self.clear()
-            
+
+        if self._theme is not None:
+            curve_color = self._theme['curve']
+            kwargs.setdefault('pen', curve_color)
+            if kwargs.get('symbol') is not None:
+                kwargs.setdefault('symbolPen', curve_color)
+                kwargs.setdefault('symbolBrush', curve_color)
         item = PlotDataItem(*args, **kwargs)
             
         if params is None:
@@ -805,6 +827,12 @@ class PlotItem(GraphicsWidget):
             The instance of :class:`~pyqtgraph.LegendItem` that was constructed.
         """
         if self.legend is None:
+            if self._theme is not None:
+                kwargs.setdefault('pen', self._theme['border'])
+                kwargs.setdefault('brush', self._theme['legend'])
+                kwargs.setdefault('labelTextColor', self._theme['foreground'])
+                kwargs.setdefault('horSpacing', 8)
+                kwargs.setdefault('verSpacing', 3)
             self.legend = LegendItem(offset=offset, **kwargs)
             self.legend.setParentItem(self.vb)
         return self.legend

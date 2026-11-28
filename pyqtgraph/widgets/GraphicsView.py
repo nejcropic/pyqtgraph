@@ -140,6 +140,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         
     
     def close(self):
+        self._closeExportDialog()
         self.centralWidget = None
         self.scene().clear()
         self.currentItem = None
@@ -147,6 +148,14 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self.closed = True
         self.setViewport(None)
         super(GraphicsView, self).close()
+
+    def closeEvent(self, ev):
+        self._closeExportDialog()
+        super().closeEvent(ev)
+
+    def _closeExportDialog(self):
+        if self.sceneObj is not None and self.sceneObj.exportDialog is not None:
+            self.sceneObj.exportDialog.close()
 
     def useOpenGL(self, b=True):
         old_vp = self.viewport()
@@ -198,7 +207,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         if self.closed:
             return
         if self.autoPixelRange:
-            self.range = QtCore.QRectF(0, 0, self.size().width(), self.size().height())
+            rect = self.rect().marginsRemoved(self.viewportMargins())
+            self.range = QtCore.QRectF(0, 0, rect.width(), rect.height())
         GraphicsView.setRange(self, self.range, padding=0, disableAutoPixel=False)  ## we do this because some subclasses like to redefine setRange in an incompatible way.
         self.updateMatrix()
     

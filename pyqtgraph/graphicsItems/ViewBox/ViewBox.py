@@ -8,6 +8,7 @@ import numpy as np
 from ... import debug as debug
 from ... import functions as fn
 from ... import getConfigOption
+from ..._plotTheme import apply_plot_theme
 from ...Point import Point
 from ...Qt import QT_LIB, QtCore, QtGui, QtWidgets, isQObjectAlive
 from ..GraphicsWidget import GraphicsWidget
@@ -1329,6 +1330,12 @@ class ViewBox(GraphicsWidget):
             menu.popup(ev.screenPos().toPoint())
 
     def getMenu(self, ev):
+        if self.menu is not None and not self.menu.styleSheet():
+            theme = getattr(self.parentItem(), '_theme', None)
+            if theme is not None:
+                apply_plot_theme(self.menu, theme)
+                for action in self.menu.actions():
+                    apply_plot_theme(action.menu(), theme)
         return self.menu
 
     def getContextMenus(self, event):

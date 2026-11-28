@@ -1,5 +1,6 @@
 from .. import exporters as exporters
 from .. import functions as fn
+from .._plotTheme import apply_plot_theme
 from ..graphicsItems.PlotItem import PlotItem
 from ..graphicsItems.ViewBox import ViewBox
 from ..Qt import QtCore, QtWidgets
@@ -28,6 +29,11 @@ class ExportDialog(QtWidgets.QWidget):
         
         self.ui = ui_template.Ui_Form()
         self.ui.setupUi(self)
+        view = next(iter(self.scene.views()), None)
+        theme = getattr(view, '_plotTheme', None)
+        if theme is not None:
+            apply_plot_theme(self, theme)
+            self.resize(self.size().expandedTo(QtCore.QSize(360, 420)))
         
         self.ui.closeBtn.clicked.connect(self.close)
         self.ui.exportBtn.clicked.connect(self.exportClicked)

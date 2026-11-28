@@ -547,8 +547,8 @@ class GraphicsScene(QtWidgets.QGraphicsScene):
         return self.contextMenu
 
     @QtCore.Slot()
-    def showExportDialog(self):
+    def showExportDialog(self, item=None):
         if self.exportDialog is None:
             from . import exportDialog
             self.exportDialog = exportDialog.ExportDialog(self)
-        self.exportDialog.show(self.contextMenuItem)
+        self.exportDialog.show(self.contextMenuItem if item is None else item)

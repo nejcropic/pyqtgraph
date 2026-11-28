@@ -7,6 +7,7 @@ from pyqtgraph.Qt import QtCore
 examples_ = OrderedDict([
     ('Command-line usage', 'CLIexample.py'),
     ('Basic Plotting', Namespace(filename='Plotting.py', recommended=True)),
+    ('Modern Plot', 'modernPlot.py'),
     ('ImageView', Namespace(filename='ImageView.py', recommended=True)),
     ('ParameterTree', Namespace(filename='parametertree.py', recommended=True)),
     ('Plotting Datasets', 'MultiDataPlot.py'),

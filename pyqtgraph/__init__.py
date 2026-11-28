@@ -301,10 +301,12 @@ def plot(*args, **kwargs):
     """
     Create and return a :class:`PlotWidget <pyqtgraph.PlotWidget>`
     Accepts a *title* argument to set the title of the window.
+    Use ``toolbar=True`` to show the plot toolbar.
+    Pass ``theme='light'`` or ``theme='dark'`` to style the plot and controls.
     All other arguments are used to plot data. (see :func:`PlotItem.plot() <pyqtgraph.PlotItem.plot>`)
     """
     mkQApp()
-    pwArgList = ['title', 'labels', 'name', 'left', 'right', 'top', 'bottom', 'background']
+    pwArgList = ['title', 'labels', 'name', 'left', 'right', 'top', 'bottom', 'background', 'toolbar', 'theme']
     pwArgs = {}
     dataArgs = {}
     for k in kwargs:
