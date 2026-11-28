@@ -239,6 +239,24 @@ def test_downsampling_with_connect():
 
     w.close()
 
+def test_auto_downsampling_uses_finite_x_for_spacing():
+    w = pg.PlotWidget()
+    w.disableAutoRange()
+    w.setXRange(0, w.getViewBox().width() * 20.5, padding=0)
+    item = w.plot()
+    item.setDownsampling(auto=True, method='subsample')
+
+    finite_x = np.arange(16, dtype=float)
+    with_gaps = np.insert(finite_x, [0, 7, len(finite_x)], [-np.inf, np.nan, np.inf])
+    for x, step in ((finite_x, 4), (with_gaps, 4), (np.full(16, np.nan), 1)):
+        y = np.arange(len(x), dtype=float)
+        item.setData(x, y)
+        actual_x, actual_y = item.getData()
+        np.testing.assert_array_equal(actual_x, x[::step])
+        np.testing.assert_array_equal(actual_y, y[::step])
+
+    w.close()
+
 def test_dataBounds_curve_and_scatter():
     # in step mode the scatter sits at the bin centres while the curve spans
     # the bin edges; the merged upper bound must come from the curve

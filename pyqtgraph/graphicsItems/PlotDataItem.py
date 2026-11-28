@@ -1525,12 +1525,11 @@ class PlotDataItem(GraphicsObject):
 
         if self.opts['autoDownsample']:
             # this option presumes that x-values have uniform spacing
-            if xAllFinite:
-                finite_x = x
-            else:
-                # False: (we checked and found non-finites)
-                # None : (we haven't performed a check for non-finites yet)
-                finite_x = x[np.isfinite(x)]  # ignore infinite and nan values
+            finite_x = x
+            if not xAllFinite:
+                selection = np.isfinite(x)
+                if not selection.all():
+                    finite_x = x[selection]
             if view_range is not None and len(finite_x) > 1:
                 dx = float(finite_x[-1]-finite_x[0]) / (len(finite_x)-1)
                 if dx != 0.0:
