@@ -2,6 +2,7 @@ import warnings
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 import pyqtgraph as pg
 from pyqtgraph.Qt import QtGui
@@ -275,6 +276,39 @@ def test_auto_downsampling_and_dynamic_range_check_finite_x_once():
     np.testing.assert_array_equal(display_x, x[::4])
     np.testing.assert_array_equal(display_y, y[::4])
 
+    w.close()
+
+@pytest.mark.parametrize('with_mask', [False, True])
+def test_dynamic_range_reuses_peak_geometry_within_hysteresis(with_mask):
+    w = pg.PlotWidget()
+    w.disableAutoRange()
+    w.setYRange(-1, 1, padding=0)
+    x = np.arange(24, dtype=float)
+    y = np.tile([-1e8, 1e8], 12)
+    connect = np.ones(len(y), dtype=bool)
+    connect[3] = False
+    item = w.plot(x, y, connect=connect if with_mask else 'auto')
+    item.setDownsampling(ds=4, method='peak')
+    item.setDynamicRangeLimit(10)
+    previous_x, previous_y = item.getData()
+    np.testing.assert_array_equal(previous_y, np.tile([19, -19], 6))
+
+    with patch.object(np, 'empty', wraps=np.empty) as empty:
+        w.setYRange(-1.1, 1.1, padding=0)
+    display_x, display_y = item.getData()
+    np.testing.assert_array_equal(display_x, previous_x)
+    np.testing.assert_array_equal(display_y, previous_y)
+    if with_mask:
+        expected_connect = np.ones(len(display_x), dtype=bool)
+        expected_connect[1] = False
+        np.testing.assert_array_equal(item.curve.opts['connect'], expected_connect)
+    else:
+        assert not any(call.args == ((6, 2),) for call in empty.call_args_list)
+
+    # A large zoom crosses the hysteresis threshold and needs fresh geometry.
+    w.setYRange(-0.01, 0.01, padding=0)
+    np.testing.assert_allclose(item.getData()[1], np.tile([0.19, -0.19], 6))
+    np.testing.assert_array_equal(item.getOriginalDataset()[1], y)
     w.close()
 
 def test_dataBounds_curve_and_scatter():

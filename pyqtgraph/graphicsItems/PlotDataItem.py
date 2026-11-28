@@ -1585,7 +1585,40 @@ class PlotDataItem(GraphicsObject):
                         connect = connect[x0:x1]
 
 
-        if ds > 1:
+        clip_limits = None
+        reuse_clipped = False
+        if self.opts['dynamicRangeLimit'] is not None and view_range is not None:
+            if x_checked_finite:
+                # Reuse the scan for bounds without changing the display's flags.
+                self._datasetMapped.xAllFinite = True
+            data_range = self._datasetMapped.dataRect()
+            if data_range is not None:
+                view_height = view_range.height()
+                limit = self.opts['dynamicRangeLimit']
+                hyst = self.opts['dynamicRangeHyst']
+                # Only clip large data ranges that intersect a non-empty viewport.
+                if (
+                    view_height > 0
+                    and not data_range.bottom() < view_range.top()
+                    and not data_range.top() > view_range.bottom()
+                    and data_range.height() > 2 * hyst * limit * view_height
+                ):
+                    if self._datasetDisplay is not None:
+                        # Measure the previous clip limits in units of viewport height.
+                        top_exc = (view_range.bottom() - self._drlLastClip[0]) / view_height
+                        bot_exc = (self._drlLastClip[1] - view_range.top()) / view_height
+                        reuse_clipped = (
+                            limit / hyst <= top_exc <= limit * hyst
+                            and limit / hyst <= bot_exc <= limit * hyst
+                        )
+                    if not reuse_clipped:
+                        clip_limits = (
+                            view_range.bottom() - limit * view_height,
+                            view_range.top() + limit * view_height,
+                        )
+
+        # A connection mask still needs reduction even when x and y are reused.
+        if ds > 1 and (not reuse_clipped or connect is not None):
             if self.opts['downsampleMethod'] == 'subsample':
                 x = x[::ds]
                 y = y[::ds]
@@ -1616,48 +1649,12 @@ class PlotDataItem(GraphicsObject):
                     c[1::2] = connect[:n*ds].reshape(n,ds).all(axis=1)
                     connect = c
 
-        if self.opts['dynamicRangeLimit'] is not None and view_range is not None:
-            if x_checked_finite:
-                # Reuse the scan for bounds without changing the display's flags.
-                self._datasetMapped.xAllFinite = True
-            data_range = self._datasetMapped.dataRect()
-            if data_range is not None:
-                view_height = view_range.height()
-                limit = self.opts['dynamicRangeLimit']
-                hyst  = self.opts['dynamicRangeHyst']
-                # never clip data if it fits into +/- (extended) limit * view height
-                if (
-                    # note that "bottom" is the larger number, and "top" is the smaller
-                    # one. Never clip if the view does not show anything and would cause
-                    # division by zero
-                    view_height > 0                               
-                    # never clip if all data is too small to see
-                    and not data_range.bottom() < view_range.top()
-                    # never clip if all data is too large to see
-                    and not data_range.top() > view_range.bottom()
-                    and data_range.height() > 2 * hyst * limit * view_height
-                ):
-                    cache_is_good = False
-                    # check if cached display data can be reused:
-                    if self._datasetDisplay is not None:
-                        # top is minimum value, bottom is maximum value
-                        # how many multiples of the current view height does the clipped
-                        # plot extend to the top and bottom?
-                        top_exc = -(self._drlLastClip[0]-view_range.bottom()) / view_height
-                        bot_exc =  (self._drlLastClip[1]-view_range.top()   ) / view_height
-                        if (
-                            limit / hyst <= top_exc <= limit * hyst and
-                            limit / hyst <= bot_exc <= limit * hyst
-                        ):
-                            # restore cached values
-                            x = self._datasetDisplay.x
-                            y = self._datasetDisplay.y
-                            cache_is_good = True
-                    if not cache_is_good:
-                        min_val = view_range.bottom() - limit * view_height
-                        max_val = view_range.top()    + limit * view_height
-                        y = fn.clip_array(y, min_val, max_val)
-                        self._drlLastClip = (min_val, max_val)
+        if reuse_clipped:
+            x = self._datasetDisplay.x
+            y = self._datasetDisplay.y
+        elif clip_limits is not None:
+            y = fn.clip_array(y, *clip_limits)
+            self._drlLastClip = clip_limits
         self._datasetDisplay = PlotDataset(x, y, xAllFinite, yAllFinite, connect)
         self.setProperty('xViewRangeWasChanged', False)
         self.setProperty('yViewRangeWasChanged', False)
