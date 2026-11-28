@@ -1523,12 +1523,14 @@ class PlotDataItem(GraphicsObject):
         if not isinstance(ds, int):
             ds = 1
 
+        x_checked_finite = False
         if self.opts['autoDownsample']:
             # this option presumes that x-values have uniform spacing
             finite_x = x
             if not xAllFinite:
                 selection = np.isfinite(x)
-                if not selection.all():
+                x_checked_finite = bool(selection.all())
+                if not x_checked_finite:
                     finite_x = x[selection]
             if view_range is not None and len(finite_x) > 1:
                 dx = float(finite_x[-1]-finite_x[0]) / (len(finite_x)-1)
@@ -1615,6 +1617,9 @@ class PlotDataItem(GraphicsObject):
                     connect = c
 
         if self.opts['dynamicRangeLimit'] is not None and view_range is not None:
+            if x_checked_finite:
+                # Reuse the scan for bounds without changing the display's flags.
+                self._datasetMapped.xAllFinite = True
             data_range = self._datasetMapped.dataRect()
             if data_range is not None:
                 view_height = view_range.height()

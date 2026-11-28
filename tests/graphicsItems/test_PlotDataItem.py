@@ -1,4 +1,5 @@
 import warnings
+from unittest.mock import patch
 
 import numpy as np
 
@@ -254,6 +255,25 @@ def test_auto_downsampling_uses_finite_x_for_spacing():
         actual_x, actual_y = item.getData()
         np.testing.assert_array_equal(actual_x, x[::step])
         np.testing.assert_array_equal(actual_y, y[::step])
+
+    w.close()
+
+def test_auto_downsampling_and_dynamic_range_check_finite_x_once():
+    w = pg.PlotWidget()
+    w.disableAutoRange()
+    w.setXRange(0, w.getViewBox().width() * 20.5, padding=0)
+    item = w.plot()
+    item.setDownsampling(auto=True, method='subsample')
+    x = np.arange(16, dtype=float)
+    y = -x
+
+    with patch.object(np, 'isfinite', wraps=np.isfinite) as isfinite:
+        item.setData(x, y)
+    raw_x, _ = item.getOriginalDataset()
+    assert sum(call.args[0] is raw_x for call in isfinite.call_args_list) == 1
+    display_x, display_y = item.getData()
+    np.testing.assert_array_equal(display_x, x[::4])
+    np.testing.assert_array_equal(display_y, y[::4])
 
     w.close()
 
