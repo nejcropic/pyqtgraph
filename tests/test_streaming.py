@@ -1,0 +1,79 @@
+from concurrent.futures import ThreadPoolExecutor
+from time import perf_counter
+
+import numpy as np
+import pytest
+
+from pyqtgraph.streaming import StreamingBuffer
+
+
+def test_ring_wrap_overflow_and_snapshot_ownership():
+    ring = StreamingBuffer(4)
+    ring.extend([0, 1, 2], [10, 11, 12])
+    old_x, old_y = ring.snapshot()
+    ring.extend([3, 4], [13, 14])
+    x, y = ring.snapshot(limit=3)
+    np.testing.assert_array_equal(x, [2, 3, 4])
+    np.testing.assert_array_equal(y, [12, 13, 14])
+    assert x.flags.owndata and y.flags.owndata
+    x[:] = -1
+    ring.extend(np.arange(5, 12), np.arange(15, 22))
+    np.testing.assert_array_equal(ring.snapshot(), [range(8, 12), range(18, 22)])
+    np.testing.assert_array_equal(old_x, [0, 1, 2])
+    np.testing.assert_array_equal(old_y, [10, 11, 12])
+    assert tuple(ring.state()) == (3, 4, 8)
+    ring.extend([], [])
+    assert tuple(ring.state()) == (3, 4, 8)
+    assert all(axis.size == 0 for axis in ring.snapshot(limit=0))
+
+
+@pytest.mark.parametrize('capacity', [0, -1, True, 3.5])
+def test_invalid_capacity(capacity):
+    with pytest.raises((ValueError, TypeError)):
+        StreamingBuffer(capacity)
+
+
+def test_invalid_batches_and_limits_are_atomic():
+    ring = StreamingBuffer(2)
+    ring.extend([1, 2], [3, 4])
+    for x, y in [
+        ([5, 6], [7]), ([[5, 6]], [7, 8]), (5, [7]),
+        ([5, 6], [7, 'bad']), ([5, 6], np.array([7, 8j])),
+        (['bad', 5, 6], [7, 8, 9]),
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            ring.extend(x, y)
+    for limit in [-1, 1.5, True]:
+        with pytest.raises((ValueError, TypeError)):
+            ring.snapshot(limit=limit)
+    assert tuple(ring.state()) == (1, 2, 0)
+    np.testing.assert_array_equal(ring.snapshot(), [[1, 2], [3, 4]])
+
+
+def test_concurrent_ingestion_and_snapshots():
+    ring = StreamingBuffer(127)
+
+    def produce():
+        for i in range(600):
+            x = np.arange(i * 19, (i + 1) * 19)
+            ring.extend(x, -x)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer = pool.submit(produce)
+        for _ in range(600):
+            x, y = ring.snapshot()
+            np.testing.assert_array_equal(y, -x)
+            np.testing.assert_array_equal(np.diff(x), np.ones(max(0, len(x) - 1)))
+        writer.result()
+    assert tuple(ring.state()) == (600, 127, 600 * 19 - 127)
+
+
+def test_batch_ingestion_sustains_acquisition_budget():
+    ring = StreamingBuffer(1_000_000)
+    x = np.arange(400, dtype=np.float64)
+    started = perf_counter()
+    for _ in range(2500):
+        ring.extend(x, x)
+    # One million values represent 50 seconds at the target acquisition rate.
+    assert perf_counter() - started < 5
+    assert ring.state().retained == 1_000_000
