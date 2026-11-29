@@ -100,7 +100,7 @@ class GraphicsScene(QtWidgets.QGraphicsScene):
         self.minDragTime = 0.5  # drags shorter than 0.5 sec are interpreted as clicks
         
         self.contextMenu = [QtGui.QAction(QtCore.QCoreApplication.translate("GraphicsScene", "Export..."), self)]
-        self.contextMenu[0].triggered.connect(self.showExportDialog)
+        self.contextMenu[0].triggered.connect(lambda: self.showExportDialog())
         
         self.exportDialog = None
         self._lastMoveEventTime = 0

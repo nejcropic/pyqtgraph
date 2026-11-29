@@ -1330,9 +1330,9 @@ class ViewBox(GraphicsWidget):
             menu.popup(ev.screenPos().toPoint())
 
     def getMenu(self, ev):
-        if self.menu is not None and not self.menu.styleSheet():
+        if self.menu is not None:
             theme = getattr(self.parentItem(), '_theme', None)
-            if theme is not None:
+            if getattr(self.menu, '_appliedPlotTheme', None) is not theme:
                 apply_plot_theme(self.menu, theme)
                 for action in self.menu.actions():
                     apply_plot_theme(action.menu(), theme)

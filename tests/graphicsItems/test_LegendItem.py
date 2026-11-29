@@ -108,8 +108,9 @@ def test_legend_item_basics():
 
 # GraphicsScene handles clicks after Qt's native mouse dispatch ignores them.
 @pytest.mark.qt_log_ignore(r'Mouse event "Mouse(Press|Release)" not accepted by receiving widget')
-def test_legend_sample_visibility_hint(qtbot):
-    widget = pg.PlotWidget()
+@pytest.mark.parametrize('theme', [None, 'dark'])
+def test_legend_sample_visibility_hint(qtbot, theme):
+    widget = pg.PlotWidget(theme=theme)
     qtbot.addWidget(widget)
     legend = widget.addLegend()
     curve = widget.plot([1, 2], name='Curve')
@@ -126,3 +127,9 @@ def test_legend_sample_visibility_hint(qtbot):
             qtbot.mouseClick(widget.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=position)
         assert signal.args == [curve]
         assert curve.isVisible() == visible
+        assert label.opacity() == (0.55 if theme and not visible else 1)
+
+    curve.hide()
+    assert label.opacity() == (0.55 if theme else 1)
+    widget.setTheme('legacy')
+    assert label.opacity() == 1

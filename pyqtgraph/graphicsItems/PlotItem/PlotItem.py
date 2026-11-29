@@ -7,9 +7,9 @@ from typing import Iterable
 
 import numpy as np
 
-from ... import functions as fn
+from ... import functions as fn, getConfigOption
 from ... import icons
-from ..._plotTheme import apply_plot_theme
+from ..._plotTheme import PLOT_GRID_ALPHA, apply_plot_theme
 from ...Qt import QtCore, QtWidgets
 from ...WidgetGroup import WidgetGroup
 from ...widgets.FileDialog import FileDialog
@@ -186,6 +186,8 @@ class PlotItem(GraphicsWidget):
 
         # Initialize axis items
         self._theme = _theme
+        self._nextThemeColor = 0
+        self._themeTitleOptions = {'color', 'bold'}
         self.axes = {}
         self.setAxisItems(axisItems)
 
@@ -278,8 +280,9 @@ class PlotItem(GraphicsWidget):
         self.ctrl.maxTracesCheck.toggled.connect(self._handle_max_traces_toggle)
         self.ctrl.forgetTracesCheck.toggled.connect(self.updateDecimation)
 
-        if self._theme is not None and not axisItems:
-            self.showGrid(x=True, y=True, alpha=0.16)
+        self._themeGrid = not axisItems
+        if self._theme is not None and self._themeGrid:
+            self._setDefaultGrid(True)
         self.ctrl.maxTracesSpin.valueChanged.connect(self.updateDecimation)
 
         if labels is None:
@@ -394,7 +397,9 @@ class PlotItem(GraphicsWidget):
             
             # Set up new axis
             axis.linkToView(self.vb)
-            self.axes[k] = {'item': axis, 'pos': pos}
+            self.axes[k] = {'item': axis, 'pos': pos, 'themed': k not in axisItems}
+            if k not in axisItems:
+                self.axes[k].update(themePen=axis._pen, themeTextPen=axis._textPen)
             self.layout_.addItem(axis, *pos)
             # place axis above images at z=0, items that want to draw over the axes 
             # should be placed at z>=1
@@ -404,6 +409,98 @@ class PlotItem(GraphicsWidget):
             )           
             axisVisible = k in visibleAxes
             self.showAxis(k, axisVisible)
+
+    def _setPlotTheme(self, theme):
+        previous = self._theme
+        if previous is theme:
+            return
+        self._theme = theme
+        foreground = getConfigOption('foreground')
+        new_axis = theme['axis'] if theme else foreground
+        new_text = theme['foreground'] if theme else foreground
+        for entry in self.axes.values():
+            if not entry['themed']:
+                continue
+            axis = entry['item']
+            label_color = axis.labelStyle.get('color')
+            old_text = axis.textPen().color().name()
+            if axis._pen is entry['themePen']:
+                axis.setPen(new_axis)
+                entry['themePen'] = axis._pen
+            if axis._textPen is entry['themeTextPen']:
+                axis.setTextPen(new_text)
+                entry['themeTextPen'] = axis._textPen
+                axis.label.setDefaultTextColor(fn.mkColor(new_text))
+            if label_color is not None and (label_color != old_text or axis._textPen is not entry['themeTextPen']):
+                axis.labelStyle['color'] = label_color
+                axis._updateLabel()
+
+        if self._themeGrid and (previous is None) != (theme is None):
+            default_grid = int(PLOT_GRID_ALPHA * self.ctrl.gridAlphaSlider.maximum()) if previous else False
+            if all(a['themed'] and a['item'].grid == default_grid for a in self.axes.values()):
+                self._setDefaultGrid(theme is not None)
+
+        title = self.titleLabel
+        title_style = {}
+        for key, old, new in (
+            ('color', previous['foreground'] if previous else None, theme['foreground'] if theme else None),
+            ('bold', True if previous else None, True if theme else None),
+        ):
+            if title.opts.get(key) != old:
+                self._themeTitleOptions.discard(key)
+            if key in self._themeTitleOptions:
+                title_style[key] = new
+        if title_style:
+            title.setText(title.text, **title_style)
+        legend = self.legend
+        if legend is not None:
+            for key, current, convert, setter in (
+                ('border', legend.pen(), fn.mkPen, legend.setPen),
+                ('legend', legend.brush(), fn.mkBrush, legend.setBrush),
+                ('foreground', legend.labelTextColor(), fn.mkColor, legend.setLabelTextColor),
+            ):
+                old = previous[key] if previous else None
+                if key not in self._legendStyleDefaults:
+                    continue
+                if key == 'foreground':
+                    matches = current is old if current is None or old is None else convert(current) == convert(old)
+                else:
+                    matches = current == convert(old)
+                if matches:
+                    setter(theme[key] if theme else None)
+                else:
+                    self._legendStyleDefaults.discard(key)
+            if (previous is None) != (theme is None):
+                for option, legacy, modern, get_spacing, set_spacing in (
+                    ('horSpacing', 5, 8, legend.layout_.horizontalSpacing, legend.layout_.setHorizontalSpacing),
+                    ('verSpacing', 0, 3, legend.layout_.verticalSpacing, legend.layout_.setVerticalSpacing),
+                ):
+                    if option in self._legendStyleDefaults and get_spacing() == (modern if previous else legacy):
+                        set_spacing(modern if theme else legacy)
+                legend.updateSize()
+            legend._setMutedSamples(theme is not None)
+        for curve in self.listDataItems():
+            if getattr(curve, '_themeColorIndex', None) is None:
+                continue
+            new = self._curveThemeColors(theme, curve._themeColorIndex)
+            for key, setter in (
+                ('pen', curve.setPen),
+                ('symbolPen', curve.setSymbolPen),
+                ('symbolBrush', curve.setSymbolBrush),
+            ):
+                if key not in curve._themeColorOptions:
+                    continue
+                # An explicit style assignment replaces the original option object.
+                if curve.opts[key] is curve._themeColorOptions[key]:
+                    setter(new[key])
+                    curve._themeColorOptions[key] = curve.opts[key]
+                else:
+                    del curve._themeColorOptions[key]
+
+        apply_plot_theme(self.ctrlMenu, theme)
+        for action in self.ctrlMenu.actions():
+            apply_plot_theme(action.menu(), theme)
+        self.vb.getMenu(None)
         
     def setLogMode(self, x=None, y=None):
         """
@@ -430,6 +527,10 @@ class PlotItem(GraphicsWidget):
         if y is not None:
             self.ctrl.logYCheck.setChecked(y)
         
+    def _setDefaultGrid(self, enabled):
+        self.showGrid(x=enabled, y=enabled, alpha=PLOT_GRID_ALPHA if enabled else None)
+        self._themeGrid = True
+
     def showGrid(self, x=None, y=None, alpha=None):
         """
         Show or hide the grid for either axis.
@@ -446,7 +547,8 @@ class PlotItem(GraphicsWidget):
         if x is None and y is None and alpha is None:
             # prevent people getting confused if they just call showGrid()
             raise ValueError("Must specify at least one of x, y, or alpha.")
-        
+
+        self._themeGrid = False
         if x is not None:
             self.ctrl.xGridCheck.setChecked(x)
         if y is not None:
@@ -481,6 +583,7 @@ class PlotItem(GraphicsWidget):
     @QtCore.Slot(bool)
     @QtCore.Slot(int)
     def updateGrid(self, *args):
+        self._themeGrid = False
         alpha = self.ctrl.gridAlphaSlider.value()
         x = alpha if self.ctrl.xGridCheck.isChecked() else False
         y = alpha if self.ctrl.yGridCheck.isChecked() else False
@@ -789,19 +892,33 @@ class PlotItem(GraphicsWidget):
         if clear:
             self.clear()
 
+        index = self._nextThemeColor
+        color_options = {'pen'}
+        if kwargs.get('symbol') is not None:
+            color_options.update(('symbolPen', 'symbolBrush'))
+        color_options.difference_update(kwargs)
+        if color_options:
+            self._nextThemeColor += 1
         if self._theme is not None:
-            curve_color = self._theme['curve']
-            kwargs.setdefault('pen', curve_color)
-            if kwargs.get('symbol') is not None:
-                kwargs.setdefault('symbolPen', curve_color)
-                kwargs.setdefault('symbolBrush', curve_color)
+            colors = self._curveThemeColors(self._theme, index)
+            kwargs.update({key: colors[key] for key in color_options})
         item = PlotDataItem(*args, **kwargs)
+        item._themeColorIndex = index
+        item._themeColorOptions = {key: item.opts[key] for key in color_options}
             
         if params is None:
             params = {}
         self.addItem(item, params=params)
         
         return item
+
+    @staticmethod
+    def _curveThemeColors(theme, index):
+        if theme is None:
+            return {'pen': (200, 200, 200), 'symbolPen': (200, 200, 200),
+                    'symbolBrush': (50, 50, 150)}
+        palette = theme['palette']
+        return dict.fromkeys(('pen', 'symbolPen', 'symbolBrush'), palette[index % len(palette)])
 
     def addLegend(self, offset=(30, 30), **kwargs):
         """
@@ -827,6 +944,11 @@ class PlotItem(GraphicsWidget):
             The instance of :class:`~pyqtgraph.LegendItem` that was constructed.
         """
         if self.legend is None:
+            self._legendStyleDefaults = {
+                key for key, option in (('border', 'pen'), ('legend', 'brush'),
+                                        ('foreground', 'labelTextColor')) if option not in kwargs
+            }
+            self._legendStyleDefaults.update(option for option in ('horSpacing', 'verSpacing') if option not in kwargs)
             if self._theme is not None:
                 kwargs.setdefault('pen', self._theme['border'])
                 kwargs.setdefault('brush', self._theme['legend'])
@@ -834,6 +956,7 @@ class PlotItem(GraphicsWidget):
                 kwargs.setdefault('horSpacing', 8)
                 kwargs.setdefault('verSpacing', 3)
             self.legend = LegendItem(offset=offset, **kwargs)
+            self.legend._setMutedSamples(self._theme is not None)
             self.legend.setParentItem(self.vb)
         return self.legend
         
@@ -1526,6 +1649,7 @@ class PlotItem(GraphicsWidget):
             self.layout_.setRowFixedHeight(0, 0)
             self.titleLabel.setMaximumHeight(0)
         else:
+            self._themeTitleOptions.difference_update(kwargs)
             self.titleLabel.setMaximumHeight(30)
             self.layout_.setRowFixedHeight(0, 30)
             self.titleLabel.setVisible(True)

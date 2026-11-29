@@ -76,6 +76,7 @@ class LegendItem(GraphicsWidgetAnchor, GraphicsWidget):
 
         self.setLayout(self.layout_)
         self.items = []
+        self._muteHidden = False
         self.size = size
         self.offset = offset
         self.frame = frame
@@ -166,10 +167,12 @@ class LegendItem(GraphicsWidgetAnchor, GraphicsWidget):
         """Set the color of the item labels.
 
         Accepts the same arguments as :func:`~pyqtgraph.mkColor`.
+        Pass ``None`` to use the default foreground color.
         """
-        self.opts['labelTextColor'] = fn.mkColor(*args, **kwargs)
-        for sample, label in self.items:
-            label.setAttr('color', self.opts['labelTextColor'])
+        default_color = len(args) == 1 and args[0] is None and not kwargs
+        self.opts['labelTextColor'] = None if default_color else fn.mkColor(*args, **kwargs)
+        for _, label in self.items:
+            label.setText(label.text, color=self.opts['labelTextColor'])
 
         self.update()
 
@@ -218,8 +221,18 @@ class LegendItem(GraphicsWidgetAnchor, GraphicsWidget):
         sample.sigClicked.connect(self.sigSampleClicked)
 
         self.items.append((sample, label))
+        if self._muteHidden and isinstance(sample, ItemSample):
+            sample._setMutedLabel(label)
         self._addItemToLayout(sample, label)
         self.updateSize()
+
+    def _setMutedSamples(self, enabled):
+        if self._muteHidden == enabled:
+            return
+        self._muteHidden = enabled
+        for sample, label in self.items:
+            if isinstance(sample, ItemSample):
+                sample._setMutedLabel(label if enabled else None)
 
     def _addItemToLayout(self, sample, label):
         col = self.layout_.columnCount()
@@ -355,6 +368,23 @@ class ItemSample(GraphicsWidget):
         self.setFixedWidth(20)
         self.setFixedHeight(20)
         self.setToolTip(self.tr("Left-click to show or hide this plot item."))
+        self._mutedLabel = None
+
+    def _setMutedLabel(self, label):
+        if self._mutedLabel is not None:
+            self._mutedLabel.setOpacity(1)
+            self.item.visibleChanged.disconnect(self._updateMutedLabel)
+        if getattr(self.item, 'visibleChanged', None) is None:
+            return
+        self._mutedLabel = label
+        if label is not None:
+            self.item.visibleChanged.connect(self._updateMutedLabel)
+            self._updateMutedLabel()
+
+    @QtCore.Slot()
+    def _updateMutedLabel(self):
+        self._mutedLabel.setOpacity(1 if self.item.isVisible() else 0.55)
+        self.update()
 
     def boundingRect(self):
         return QtCore.QRectF(0, 0, 20, 20)

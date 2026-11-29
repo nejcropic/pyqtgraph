@@ -2,7 +2,7 @@ import pytest
 
 import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtWidgets
-from tests.ui_testing import mouseDrag
+from tests.ui_testing import mouseDrag, mouseMove
 
 
 def test_plot_toolbar_is_opt_in(qtbot):
@@ -10,6 +10,25 @@ def test_plot_toolbar_is_opt_in(qtbot):
     qtbot.addWidget(widget)
 
     assert widget.findChild(QtWidgets.QToolBar) is None
+
+
+@pytest.mark.parametrize('theme', [None, 'light', 'dark'])
+def test_plot_toolbar_buttons_show_icons_with_tooltips(qtbot, theme):
+    widget = pg.PlotWidget(toolbar=True, theme=theme)
+    qtbot.addWidget(widget)
+    toolbar = widget.findChild(QtWidgets.QToolBar)
+
+    assert 32 <= widget.viewportMargins().top() <= 40
+    actions = [action for action in toolbar.actions() if action.text()]
+    for action, label in zip(actions, (
+        'Fit to data', 'Crosshair', 'Measure A/B', 'X statistics', 'Results',
+        'Export...', 'Light theme', 'Dark theme',
+    ), strict=True):
+        button = toolbar.widgetForAction(action)
+        assert not button.icon().isNull()
+        assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
+        assert button.toolTip() == label
+        assert button.accessibleName() == label
 
 
 @pytest.mark.parametrize('use_factory', [False, True])
@@ -54,7 +73,7 @@ def test_crosshair_tracks_view_coordinates(qtbot):
     widget.show()
 
     toolbar = widget.findChild(QtWidgets.QToolBar)
-    fit, crosshair = toolbar.actions()[:2]
+    fit, crosshair = [action for action in toolbar.actions() if action.text()][:2]
     readout = toolbar.findChildren(QtWidgets.QLabel)[0]
     assert crosshair.isCheckable() and not crosshair.isChecked()
 
@@ -66,7 +85,7 @@ def test_crosshair_tracks_view_coordinates(qtbot):
     assert not vertical.isVisible() and not horizontal.isVisible()
 
     position = widget.mapFromScene(view.mapViewToScene(QtCore.QPointF(25, 75)))
-    qtbot.mouseMove(widget.viewport(), position)
+    mouseMove(widget, QtCore.QPointF(position))
     assert (widget.lastMousePos - QtCore.QPointF(position)).manhattanLength() <= 2
     scene_pos = widget.viewportTransform().inverted()[0].map(widget.lastMousePos)
     expected = view.mapSceneToView(scene_pos)
@@ -95,7 +114,7 @@ def test_crosshair_tracks_view_coordinates(qtbot):
 
 def test_measurement_cursors(qtbot, monkeypatch):
     monkeypatch.setitem(pg.CONFIG_OPTIONS, 'mouseRateLimit', -1)
-    widget = pg.PlotWidget(toolbar=True)
+    widget = pg.PlotWidget(toolbar=True, theme='light', labels={'bottom': ('Time', 's'), 'left': ('Voltage', 'V')})
     qtbot.addWidget(widget)
     widget.plot([4, 6], [4, 6])
     widget.resize(760, 300)
@@ -105,7 +124,9 @@ def test_measurement_cursors(qtbot, monkeypatch):
     view = widget.getViewBox()
     toolbar = widget.findChild(QtWidgets.QToolBar)
     measure = next(action for action in toolbar.actions() if action.text() == 'Measure A/B')
+    results = next(action for action in toolbar.actions() if action.text() == 'Results')
     assert measure.isCheckable() and not measure.isChecked()
+    assert not results.isEnabled()
 
     measure.trigger()
     lines = {
@@ -114,9 +135,21 @@ def test_measurement_cursors(qtbot, monkeypatch):
     }
     assert len(lines) == 4
     assert all(line.movable and line.isVisible() for line in lines.values())
-    readout = toolbar.findChildren(QtWidgets.QLabel)[-1]
+    assert lines['A', 90].pen.color().name() == '#d97706'
+    assert lines['B', 0].pen.color().name() == '#0d9488'
+    assert all(line.pen.style() == QtCore.Qt.PenStyle.DashLine for line in lines.values())
+    readout = widget.findChild(QtWidgets.QPlainTextEdit)
+    assert not readout.isVisible()
+    results.trigger()
     qtbot.waitUntil(readout.isVisible)
-    assert readout.text() == 'ΔX: 30  ΔY: 10'
+    assert widget.viewport().geometry().contains(readout.geometry())
+    values = dict(tuple(part.strip() for part in row.split(':', 1))
+                  for row in readout.toPlainText().splitlines()[1:])
+    assert values['ΔX'] == '30 s'
+    assert values['ΔY'] == '10 V'
+    assert values['Slope'] == '0.333333 V/s'
+    assert values['Frequency'] == '0.0333333 Hz'
+    results.trigger()
 
     for start, end in [((60, 15), (12, 15)), ((45, 10), (45, 24))]:
         start, end = (
@@ -127,13 +160,14 @@ def test_measurement_cursors(qtbot, monkeypatch):
     bx, ay = lines['B', 90].value(), lines['A', 0].value()
     assert bx == pytest.approx(12, abs=0.25)
     assert ay == pytest.approx(24, abs=0.25)
-    delta = f'ΔX: {bx - 30:.6g}  ΔY: {20 - ay:.6g}'
-    assert readout.text() == delta
+    results.trigger()
+    report = readout.toPlainText()
+    assert f'{bx - 30:.6g} s' in report and f'{20 - ay:.6g} V' in report
 
     toolbar.actions()[0].trigger()
     for lower, upper in widget.viewRange():
         assert 3 < lower <= 4 and 6 <= upper < 7
-    assert readout.text() == delta
+    assert readout.toPlainText() == report
 
     measure.trigger()
     assert not any(isinstance(item, pg.InfiniteLine) for item in view.allChildren())
@@ -141,7 +175,12 @@ def test_measurement_cursors(qtbot, monkeypatch):
 
     measure.trigger()
     assert len([item for item in view.allChildren() if isinstance(item, pg.InfiniteLine)]) == 4
+    results.trigger()
     qtbot.waitUntil(readout.isVisible)
+    measurement = widget._measurementLines
+    measurement[2].setValue(measurement[0].value())
+    assert 'Slope' not in readout.toPlainText()
+    assert 'Frequency' not in readout.toPlainText()
 
 
 def test_x_statistics_uses_original_samples(qtbot):
@@ -162,26 +201,26 @@ def test_x_statistics_uses_original_samples(qtbot):
     assert region.isVisible() and region.movable
     region.setRegion((1, 4))
 
-    results = next(button for button in toolbar.findChildren(QtWidgets.QToolButton)
-                   if button.text() == 'Results')
-    menu = results.menu()
-    report = menu.findChild(QtWidgets.QPlainTextEdit)
-    menu.aboutToShow.emit()
+    results = next(action for action in toolbar.actions() if action.text() == 'Results')
+    report = widget.findChild(QtWidgets.QPlainTextEdit)
+    results.trigger()
+    assert report.isVisible()
+    values = dict(tuple(part.strip() for part in row.split('=', 1))
+                  for row in report.toPlainText().splitlines()[3:])
     assert 'Sensor' in report.toPlainText()
-    assert 'n = 3' in report.toPlainText()
-    assert 'min = 1' in report.toPlainText() and 'max = 2' in report.toPlainText()
-    assert 'mean = 1.66667' in report.toPlainText()
-    assert 'peak-to-peak = 1' in report.toPlainText() and 'RMS = 1.73205' in report.toPlainText()
+    assert values == {'n': '3', 'min': '1', 'max': '2', 'peak-to-peak': '1',
+                      'mean': '1.66667', 'RMS': '1.73205', 'Std. dev.': '0.471405'}
     assert 'Hidden' not in report.toPlainText()
 
     curve.setData([0, 1, 2, 3, 4, 5], [100, 9, 9, 9, 9, 200])
-    menu.aboutToShow.emit()
-    assert 'n = 4' in report.toPlainText() and 'mean = 9' in report.toPlainText()
+    assert '1.66667' in report.toPlainText()
+    results.trigger()
+    results.trigger()
+    assert 'n            = 4' in report.toPlainText() and 'mean         = 9' in report.toPlainText()
     widget.autoRange()
     assert widget.viewRange()[0][1] < 6
 
     region.setRegion((10, 12))
-    menu.aboutToShow.emit()
     assert 'n = 0' in report.toPlainText()
     widget.autoRange()
     assert widget.viewRange()[0][1] < 6
@@ -202,11 +241,8 @@ def test_x_statistics_log_axis_and_center_steps(qtbot):
     next(action for action in toolbar.actions() if action.text() == 'X statistics').trigger()
     region, = (item for item in widget.getViewBox().allChildren() if isinstance(item, pg.LinearRegionItem))
     region.setRegion((0.5, 1.5))
-    results = next(button for button in toolbar.findChildren(QtWidgets.QToolButton)
-                   if button.text() == 'Results')
-    menu = results.menu()
-    menu.aboutToShow.emit()
-    _, unordered, steps, offset = menu.findChild(QtWidgets.QPlainTextEdit).toPlainText().split('\n\n')
-    assert unordered.startswith('Unordered\nn = 1\n') and 'mean = 4 ' in unordered
-    assert steps.startswith('Steps\nn = 2\n') and 'mean = 4.5 ' in steps
+    next(action for action in toolbar.actions() if action.text() == 'Results').trigger()
+    _, unordered, steps, offset = widget.findChild(QtWidgets.QPlainTextEdit).toPlainText().split('\n\n')
+    assert unordered.startswith('Unordered\nn            = 1\n') and 'mean         = 4\n' in unordered
+    assert steps.startswith('Steps\nn            = 2\n') and 'mean         = 4.5\n' in steps
     assert offset == 'Offset\nStatistics unavailable for this transformation.'
