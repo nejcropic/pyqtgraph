@@ -122,6 +122,7 @@ class PlotItem(GraphicsWidget):
     """
     
     sigRangeChanged = QtCore.Signal(object, object)    ## Emitted when the ViewBox range has changed
+    _sigMeasurementCurvesChanged = QtCore.Signal()
     sigYRangeChanged = QtCore.Signal(object, object)   ## Emitted when the ViewBox Y range has changed
     sigXRangeChanged = QtCore.Signal(object, object)   ## Emitted when the ViewBox X range has changed
     sigRangeChangedManually = QtCore.Signal(object)    ## Emitted when the ViewBox range is changed via user interaction
@@ -775,6 +776,9 @@ class PlotItem(GraphicsWidget):
         if name is not None and hasattr(self, 'legend') and self.legend is not None:
             self.legend.addItem(item, name=name)            
 
+        if isinstance(item, PlotDataItem):
+            self._sigMeasurementCurvesChanged.emit()
+
     def listDataItems(self):
         """
         Return a list of all data items current plotted.
@@ -841,6 +845,9 @@ class PlotItem(GraphicsWidget):
 
         if self.legend is not None:
             self.legend.removeItem(item)
+
+        if isinstance(item, PlotDataItem):
+            self._sigMeasurementCurvesChanged.emit()
 
     def clear(self):
         """

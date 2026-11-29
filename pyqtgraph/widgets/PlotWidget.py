@@ -9,10 +9,11 @@ import math
 from .. import functions as fn, getConfigOption
 from .._plotTheme import PLOT_THEMES, apply_plot_theme
 from ..graphicsItems.InfiniteLine import InfiniteLine
+from ..graphicsItems.PlotDataItem import PlotDataItem
 from ..graphicsItems.PlotItem import PlotItem
 from ..Qt import QtCore, QtGui, QtSvg, QtWidgets
 from .GraphicsView import GraphicsView
-from ._plotRegionStats import _PlotRegionStats
+from ._plotRegionStats import _CursorSamples, _PlotRegionStats, _curveCanMeasure
 
 __all__ = ['PlotWidget']
 
@@ -23,10 +24,13 @@ _TOOLBAR_ICON_PATHS = {
     'measure': 'M3 6v12m18-12v12M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3',
     'region': 'M5 4v16M19 4v16M5 4h14M5 20h14M9 9v6m3-8v10m3-8v6',
     'results': 'M5 3h14v18H5zM8 8h2m3 0h3m-8 4h2m3 0h3m-8 4h2m3 0h3',
+    'curves': 'M3 17l5-7 4 4 8-9M3 21l5-3 4 2 8-7',
     'export': 'M12 15V3M8 7l4-4 4 4M4 13v7h16v-7',
     'light': 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
     'dark': 'M20.5 15A8.5 8.5 0 1 1 9 3.5 7 7 0 0 0 20.5 15Z',
+    'system': 'M3 4h18v13H3zM8 21h8m-4-4v4',
 }
+_DEFAULT_TOOLS = ('fit', 'crosshair', 'measure', 'region', 'results', 'export', 'light', 'dark')
 _SECONDS_PER_UNIT = {'s': 1, 'ms': 1e-3, 'µs': 1e-6, 'us': 1e-6, 'ns': 1e-9}
 
 
@@ -92,8 +96,8 @@ class PlotWidget(GraphicsView):
     def __init__(self, parent=None, background='default', plotItem=None, *, toolbar=False, theme=None, **kwargs):
         """Create a plot widget, optionally with a toolbar above the plot.
 
-        Set ``toolbar=True`` for fitting, crosshair, measurement,
-        interval statistics and export controls.
+        Set ``toolbar=True`` for the default controls or pass an iterable
+        of action names to choose which controls are visible.
         Set ``theme='light'``, ``'dark'`` or ``'system'`` for a coordinated plot and
         controls. An explicit background, axis or preconstructed plot item
         keeps its styling.
@@ -101,14 +105,23 @@ class PlotWidget(GraphicsView):
         Other keyword arguments are passed to :class:`~pyqtgraph.PlotItem` when
         the widget creates it.
         """
+        tools = frozenset(_DEFAULT_TOOLS if toolbar is True else (toolbar or ()))
+        unknown = tools - _TOOLBAR_ICON_PATHS.keys()
+        if unknown:
+            raise ValueError(f'Unknown plot toolbar actions: {sorted(unknown)!r}')
         ## start by instantiating the plotItem attribute in order to avoid recursive 
         ## calls of PlotWidget.__getattr__ - which access self.plotItem!
         self.plotItem = None
         self._plotToolbar = None
         self._crosshairLines = ()
+        self._crosshairInside = False
         self._measurementLines = []
         self._regionStatsAction = None
         self._plotResults = None
+        self._snapCurve = None
+        self._watchedCurves = set()
+        self._cursorSamples = {}
+        self._placingMeasurement = False
         self._managePlotTheme = plotItem is None
         self._manageBackground = isinstance(background, str) and background == 'default'
         self._themeName = self._validateTheme(theme)
@@ -133,8 +146,8 @@ class PlotWidget(GraphicsView):
         #QtCore.QObject.connect(self.plotItem, QtCore.SIGNAL('viewChanged'), self.viewChanged)
         self.plotItem.sigRangeChanged.connect(self.viewRangeChanged)
 
-        if toolbar:
-            self._createToolbar()
+        if tools:
+            self._createToolbar(tools)
         if self._themeName == 'system':
             self._connectSystemTheme(True)
 
@@ -208,13 +221,14 @@ class PlotWidget(GraphicsView):
             self._styleToolbar()
             self._styleCursorLines()
 
-    def _createToolbar(self):
+    def _createToolbar(self, tools):
         toolbar = self._plotToolbar = QtWidgets.QToolBar(self)
         toolbar.setIconSize(QtCore.QSize(20, 20))
         toolbar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
         self._toolActions = {}
         self._addTool('fit', self.tr('Fit to data'), self._fitToData)
-        toolbar.addSeparator()
+        separator = toolbar.addSeparator()
+        separator.setVisible('fit' in tools and bool(tools & {'crosshair', 'measure', 'region', 'results', 'curves'}))
         self._addTool('crosshair', self.tr('Crosshair'), self._setCrosshairEnabled, toggle=True)
         self._measurementAction = self._addTool(
             'measure', self.tr('Measure A/B'), self._setMeasurementEnabled, toggle=True)
@@ -227,21 +241,155 @@ class PlotWidget(GraphicsView):
         self._resultsAction = self._addTool(
             'results', self.tr('Results'), self._showResults, toggle=True)
         self._resultsAction.setEnabled(False)
-        toolbar.addSeparator()
+        if 'curves' in tools:
+            action = self._addTool('curves', self.tr('Measurement curves'), lambda: None)
+            self._curveMenu = QtWidgets.QMenu(toolbar)
+            self._curveMenu.aboutToShow.connect(self._populateCurveMenu)
+            action.setMenu(self._curveMenu)
+            toolbar.widgetForAction(action).setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        separator = toolbar.addSeparator()
+        separator.setVisible('export' in tools and bool(tools & {'fit', 'crosshair', 'measure', 'region', 'results', 'curves'}))
         self._addTool('export', self.tr('Export...'), self._exportPlot)
         self._crosshairReadout = QtWidgets.QLabel()
         self._crosshairReadout.setContentsMargins(6, 0, 6, 0)
-        toolbar.addWidget(self._crosshairReadout)
+        toolbar.addWidget(self._crosshairReadout).setVisible('crosshair' in tools)
         spacer = QtWidgets.QWidget(toolbar)
         spacer.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
-        toolbar.addSeparator()
+        separator = toolbar.addSeparator()
+        separator.setVisible(bool(tools & {'light', 'dark', 'system'}) and bool(tools - {'light', 'dark', 'system'}))
         self._addTool('light', self.tr('Light theme'), lambda: self.setTheme('light'), toggle=True,
                       theme_button=True)
         self._addTool('dark', self.tr('Dark theme'), lambda: self.setTheme('dark'), toggle=True,
                       theme_button=True)
+        if 'system' in tools:
+            self._addTool('system', self.tr('System theme'), lambda: self.setTheme('system'), toggle=True,
+                          theme_button=True)
+        for name, action in self._toolActions.items():
+            action.setVisible(name in tools)
+        self._measurementTimer = QtCore.QTimer(self)
+        self._measurementTimer.setSingleShot(True)
+        self._measurementTimer.timeout.connect(self._refreshMeasurements)
+        self.plotItem._sigMeasurementCurvesChanged.connect(self._curveListChanged)
+        for toggle in self._measurementModeControls():
+            toggle.toggled.connect(self._queueMeasurements)
         self._styleToolbar()
         toolbar.show()
+
+    def _measurementModeControls(self):
+        controls = self.plotItem.ctrl
+        return (controls.logXCheck, controls.logYCheck, controls.fftCheck,
+                controls.derivativeCheck, controls.phasemapCheck)
+
+    def _measurementCurves(self):
+        return [curve for curve in self.plotItem.listDataItems() if isinstance(curve, PlotDataItem)]
+
+    def setMeasurementCurves(self, curves=None):
+        """Set the curves used for sample-based A/B readings and region statistics.
+
+        Pass an iterable of this plot's PlotDataItems. With None (the default),
+        region statistics include all visible curves and A/B reports coordinates.
+        Requires the optional toolbar.
+        """
+        if self._plotResults is None:
+            raise RuntimeError('Measurement curve selection requires a plot toolbar')
+        selection = None if curves is None else tuple(dict.fromkeys(curves))
+        if selection is not None and set(selection) - set(self._measurementCurves()):
+            raise ValueError('Measurement curves must be PlotDataItems in this plot')
+        self._plotResults.curves = selection
+        self._watchMeasurementCurves()
+        self._refreshMeasurements()
+
+    def setCursorSnapCurve(self, curve=None):
+        """Snap the crosshair and A/B cursors to a curve, or restore free mode with None."""
+        if self._plotResults is None:
+            raise RuntimeError('Cursor snapping requires a plot toolbar')
+        if curve is not None and curve not in self._measurementCurves():
+            raise ValueError('The snap curve must be a PlotDataItem in this plot')
+        self._snapCurve = curve
+        self._watchMeasurementCurves()
+        self._refreshMeasurements()
+
+    @QtCore.Slot()
+    def _populateCurveMenu(self):
+        menu = self._curveMenu
+        menu.clear()
+        snap = menu.addMenu(self.tr('Snap cursors to'))
+        measure = menu.addMenu(self.tr('Measure curves'))
+        free = snap.addAction(self.tr('Free coordinates'), lambda: self.setCursorSnapCurve())
+        free.setCheckable(True)
+        free.setChecked(self._snapCurve is None)
+        measure.addAction(self.tr('Restore default selection'), lambda: self.setMeasurementCurves())
+        selection = self._plotResults.curves or ()
+        for index, curve in enumerate(self._measurementCurves(), 1):
+            name = curve.name() or self.tr('Curve {index}').format(index=index)
+            action = snap.addAction(name, lambda checked=False, curve=curve: self.setCursorSnapCurve(curve))
+            action.setCheckable(True)
+            action.setChecked(curve is self._snapCurve)
+            action = measure.addAction(name, lambda checked=False, curve=curve: self._toggleMeasurementCurve(curve))
+            action.setCheckable(True)
+            action.setChecked(curve in selection)
+
+    def _toggleMeasurementCurve(self, curve):
+        selection = list(self._plotResults.curves or ())
+        if curve in selection:
+            selection.remove(curve)
+        else:
+            selection.append(curve)
+        self.setMeasurementCurves(selection)
+
+    @QtCore.Slot()
+    def _curveListChanged(self):
+        current = set(self._measurementCurves())
+        if self._snapCurve not in current:
+            self._snapCurve = None
+        if self._plotResults.curves is not None:
+            self._plotResults.curves = tuple(curve for curve in self._plotResults.curves if curve in current)
+        self._watchMeasurementCurves()
+        self._queueMeasurements()
+
+    @QtCore.Slot()
+    def _watchMeasurementCurves(self):
+        curves = set()
+        if self._snapCurve is not None and (self._crosshairLines or self._measurementLines):
+            curves.add(self._snapCurve)
+        if self._resultsAction.isChecked():
+            selected = self._plotResults.curves
+            if self._regionStatsAction.isChecked():
+                curves.update(self._measurementCurves() if selected is None else selected)
+            elif self._measurementLines and selected is not None:
+                curves.update(selected)
+        for curve in self._watchedCurves - curves:
+            curve.sigPlotChanged.disconnect(self._queueMeasurements)
+            curve.visibleChanged.disconnect(self._queueMeasurements)
+            self._cursorSamples.pop(curve, None)
+        for curve in curves - self._watchedCurves:
+            curve.sigPlotChanged.connect(self._queueMeasurements)
+            curve.visibleChanged.connect(self._queueMeasurements)
+        self._watchedCurves = curves
+
+    @QtCore.Slot()
+    def _queueMeasurements(self):
+        if self._watchedCurves or self._resultsAction.isChecked() or self._measurementLines:
+            self._measurementTimer.start(0)
+
+    @QtCore.Slot()
+    def _refreshMeasurements(self):
+        if self._measurementLines:
+            self._updateMeasurementReadout()
+        if self._crosshairInside:
+            self._updateCrosshair()
+        self._plotResults.refreshRegion()
+
+    def _samplesFor(self, curve):
+        if not curve.isVisible() or not _curveCanMeasure(curve, self.plotItem.getViewBox()):
+            return None
+        x, y = curve.getOriginalDataset()
+        options = (*curve.opts['logMode'], curve.opts['stepMode'])
+        samples = self._cursorSamples.get(curve)
+        if samples is None or samples.originalX is not x or samples.originalY is not y or samples.options != options:
+            self._cursorSamples[curve] = samples = _CursorSamples(x, y, options)
+        return samples
 
     def _addTool(self, icon, label, slot, *, toggle=False, theme_button=False):
         action = self._plotToolbar.addAction(label)
@@ -259,11 +407,16 @@ class PlotWidget(GraphicsView):
     def _syncThemeButtons(self):
         if self._plotToolbar is not None:
             for name, theme in PLOT_THEMES.items():
-                self._toolActions[name].setChecked(self._plotTheme is theme)
+                self._toolActions[name].setChecked(self._plotTheme is theme and (
+                    self._themeName != 'system' or 'system' not in self._toolActions))
+            if 'system' in self._toolActions:
+                self._toolActions['system'].setChecked(self._themeName == 'system')
 
     def _styleToolbar(self):
         toolbar = self._plotToolbar
         apply_plot_theme(toolbar, self._plotTheme)
+        if 'curves' in self._toolActions:
+            apply_plot_theme(self._curveMenu, self._plotTheme)
         apply_plot_theme(self._plotResults, self._plotTheme)
         self._plotResults.setTheme(self._plotTheme)
         palette = toolbar.palette()
@@ -287,6 +440,7 @@ class PlotWidget(GraphicsView):
 
     @QtCore.Slot(bool)
     def _showResults(self, enabled):
+        self._watchMeasurementCurves()
         if enabled and self._measurementLines:
             self._updateMeasurementReadout()
         self._plotResults.setVisible(enabled)
@@ -301,6 +455,7 @@ class PlotWidget(GraphicsView):
         self._resultsAction.setEnabled(enabled)
         if not enabled:
             self._resultsAction.setChecked(False)
+        self._watchMeasurementCurves()
 
     @QtCore.Slot()
     def _fitToData(self):
@@ -357,7 +512,34 @@ class PlotWidget(GraphicsView):
 
     @QtCore.Slot()
     def _updateMeasurementReadout(self):
+        if self._placingMeasurement:
+            return
+        snap_available = True
+        if self._snapCurve is not None:
+            samples = self._samplesFor(self._snapCurve)
+            snap_available = samples is not None
+            self._placingMeasurement = True
+            try:
+                for vertical, horizontal in zip(self._measurementLines[::2], self._measurementLines[1::2]):
+                    point = samples.nearest(vertical.value()) if samples is not None else None
+                    if horizontal.movable:
+                        horizontal.setMovable(False)
+                    horizontal.setVisible(point is not None)
+                    if point is None:
+                        snap_available = False
+                    else:
+                        vertical.setValue(point[0])
+                        horizontal.setValue(point[1])
+            finally:
+                self._placingMeasurement = False
+        elif not self._measurementLines[1].movable:
+            for horizontal in self._measurementLines[1::2]:
+                horizontal.setMovable(True)
+                horizontal.show()
         if not self._resultsAction.isChecked():
+            return
+        if not snap_available:
+            self._plotResults.setCursorText(self.tr('Snap sample unavailable'))
             return
         ax, ay, bx, by = (line.value() for line in self._measurementLines)
         dx, dy = bx - ax, by - ay
@@ -378,10 +560,26 @@ class PlotWidget(GraphicsView):
                 rows.append((self.tr('Slope'), dy / dx, slope_unit))
             period = abs(dx) * _SECONDS_PER_UNIT.get(x_unit, 0)
             if period and math.isfinite(period):
-                rows.append((self.tr('Frequency'), 1 / period, 'Hz'))
+                rows.append((self.tr('Reciprocal interval'), 1 / period, 'Hz'))
         width = max(len(label) for label, _, _ in rows)
         values = [f'{label:<{width}} : {value:>10.6g} {unit}'.rstrip() for label, value, unit in rows]
-        self._plotResults.setCursorText('\n'.join([title, *values]))
+        sections = ['\n'.join([title, *values])]
+        selected = self._plotResults.curves
+        if selected:
+            for index, curve in enumerate(self._measurementCurves(), 1):
+                if curve not in selected or not curve.isVisible():
+                    continue
+                name = curve.name() or self.tr('Curve {index}').format(index=index)
+                samples = self._samplesFor(curve)
+                a, b = (tuple(samples.interpolate(x) for x in (ax, bx)) if samples is not None
+                        else (None, None))
+                unit = y_axis.labelUnits
+                rows = (('A Y', a), ('B Y', b), ('ΔY', b - a if a is not None and b is not None else None))
+                sections.append('\n'.join([name, *(
+                    f'{label} : {value:>10.6g} {unit}'.rstrip() if value is not None
+                    else f'{label} : {self.tr("unavailable")}' for label, value in rows
+                )]))
+        self._plotResults.setCursorText('\n\n'.join(sections))
 
     @QtCore.Slot(bool)
     def _setCrosshairEnabled(self, enabled):
@@ -400,8 +598,10 @@ class PlotWidget(GraphicsView):
             for line in self._crosshairLines:
                 view.removeItem(line)
             self._crosshairLines = ()
+        self._watchMeasurementCurves()
 
     def _hideCrosshair(self):
+        self._crosshairInside = False
         for line in self._crosshairLines:
             line.hide()
         self._crosshairReadout.clear()
@@ -414,12 +614,23 @@ class PlotWidget(GraphicsView):
             return
         point = view.mapSceneToView(scene_pos)
         vertical, horizontal = self._crosshairLines
-        vertical.setValue(point.x())
-        horizontal.setValue(point.y())
+        self._crosshairInside = True
+        x, y = point.x(), point.y()
+        if self._snapCurve is not None:
+            samples = self._samplesFor(self._snapCurve)
+            snapped = samples.nearest(x) if samples is not None else None
+            if snapped is None:
+                vertical.hide()
+                horizontal.hide()
+                self._crosshairReadout.setText(self.tr('Snap sample unavailable'))
+                return
+            x, y = snapped
+        vertical.setValue(x)
+        horizontal.setValue(y)
         vertical.show()
         horizontal.show()
         self._crosshairReadout.setText(
-            self.tr('X: {x:.6g}  Y: {y:.6g}').format(x=point.x(), y=point.y())
+            self.tr('X: {x:.6g}  Y: {y:.6g}').format(x=x, y=y)
         )
 
     def mouseMoveEvent(self, ev):
@@ -457,6 +668,15 @@ class PlotWidget(GraphicsView):
             self._measurementAction.setChecked(False)
         if self._crosshairLines:
             self._setCrosshairEnabled(False)
+        if self._plotToolbar is not None:
+            self._measurementTimer.stop()
+            self.plotItem._sigMeasurementCurvesChanged.disconnect(self._curveListChanged)
+            self.plotItem.getViewBox().geometryChanged.disconnect(self._plotResults.place)
+            for toggle in self._measurementModeControls():
+                toggle.toggled.disconnect(self._queueMeasurements)
+            self._snapCurve = None
+            self._plotResults.curves = None
+            self._cursorSamples.clear()
         self.plotItem.close()
         self.plotItem = None
         #self.scene().clear()
@@ -473,7 +693,7 @@ class PlotWidget(GraphicsView):
     
     @QtCore.Slot(object, object)
     def viewRangeChanged(self, view, range):
-        if self._crosshairLines and self._crosshairLines[0].isVisible():
+        if self._crosshairInside:
             self._updateCrosshair()
         #self.emit(QtCore.SIGNAL('viewChanged'), *args)
         self.sigRangeChanged.emit(self, range)

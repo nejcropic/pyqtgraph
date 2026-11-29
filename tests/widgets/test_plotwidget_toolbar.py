@@ -148,7 +148,7 @@ def test_measurement_cursors(qtbot, monkeypatch):
     assert values['ΔX'] == '30 s'
     assert values['ΔY'] == '10 V'
     assert values['Slope'] == '0.333333 V/s'
-    assert values['Frequency'] == '0.0333333 Hz'
+    assert values['Reciprocal interval'] == '0.0333333 Hz'
     results.trigger()
 
     for start, end in [((60, 15), (12, 15)), ((45, 10), (45, 24))]:
@@ -180,7 +180,7 @@ def test_measurement_cursors(qtbot, monkeypatch):
     measurement = widget._measurementLines
     measurement[2].setValue(measurement[0].value())
     assert 'Slope' not in readout.toPlainText()
-    assert 'Frequency' not in readout.toPlainText()
+    assert 'Reciprocal interval' not in readout.toPlainText()
 
 
 def test_x_statistics_uses_original_samples(qtbot):
@@ -213,9 +213,7 @@ def test_x_statistics_uses_original_samples(qtbot):
     assert 'Hidden' not in report.toPlainText()
 
     curve.setData([0, 1, 2, 3, 4, 5], [100, 9, 9, 9, 9, 200])
-    assert '1.66667' in report.toPlainText()
-    results.trigger()
-    results.trigger()
+    qtbot.waitUntil(lambda: 'mean         = 9' in report.toPlainText())
     assert 'n            = 4' in report.toPlainText() and 'mean         = 9' in report.toPlainText()
     widget.autoRange()
     assert widget.viewRange()[0][1] < 6
@@ -246,3 +244,91 @@ def test_x_statistics_log_axis_and_center_steps(qtbot):
     assert unordered.startswith('Unordered\nn            = 1\n') and 'mean         = 4\n' in unordered
     assert steps.startswith('Steps\nn            = 2\n') and 'mean         = 4.5\n' in steps
     assert offset == 'Offset\nStatistics unavailable for this transformation.'
+
+
+def test_select_curves_and_snap_to_original_samples(qtbot):
+    widget = pg.PlotWidget(toolbar=('measure', 'region', 'results', 'curves'))
+    qtbot.addWidget(widget)
+    first = widget.plot([4, 2, 2, float('nan'), 0], [40, float('nan'), 20, 100, 0], name='First')
+    first.setDownsampling(ds=2, method='subsample')
+    second = widget.plot([0, 4, 8], [0, 4, 8], name='Second')
+    widget.setRange(xRange=(0, 6), yRange=(0, 50), padding=0)
+    widget.show()
+    actions = widget._toolActions
+    assert {name for name, action in actions.items() if action.isVisible()} == {
+        'measure', 'region', 'results', 'curves',
+    }
+    widget.setCursorSnapCurve(first)
+    widget.setMeasurementCurves([second])
+    actions['measure'].trigger()
+    actions['region'].trigger()
+    actions['results'].trigger()
+    widget._plotResults._region.setRegion((0, 4))
+    ax, ay, bx, by = widget._measurementLines
+    ax.setValue(1)  # A tie goes to the lower X.
+    bx.setValue(2.25)
+    assert (ax.value(), ay.value(), bx.value(), by.value()) == (0, 0, 2, 20)
+    cursor, region = widget._plotResults.toPlainText().split('X interval')
+    assert 'Second' in cursor and 'B Y :          2' in cursor
+    assert 'Second' in region and 'First' not in region
+
+    first.clear()
+    qtbot.waitUntil(lambda: not ay.isVisible())
+    assert 'Snap sample unavailable' in widget._plotResults.toPlainText()
+    widget.setCursorSnapCurve(None)
+    assert ay.isVisible() and ay.movable
+    widget.removeItem(second)
+    qtbot.waitUntil(lambda: 'Second' not in widget._plotResults.toPlainText())
+
+
+def test_curve_menu_snaps_crosshair_and_interpolates_log_coordinates(qtbot):
+    widget = pg.PlotWidget(toolbar=('crosshair', 'measure', 'results', 'curves', 'system'), theme='system')
+    qtbot.addWidget(widget)
+    reference = widget.plot([1, 10, 100], [2, 20, 200], name='Reference')
+    widget.plot([1, 100], [1, 100], name='Other')
+    widget.setLogMode(x=True, y=True)
+    widget.resize(700, 300)
+    widget.show()
+    widget.setRange(xRange=(0, 2), yRange=(0, 3), padding=0)
+    widget._populateCurveMenu()
+    snap, measure = (action.menu() for action in widget._curveMenu.actions())
+    assert widget._toolActions['system'].isChecked()
+    assert snap.actions()[0].isChecked()
+    snap.actions()[1].trigger()
+    measure.actions()[1].trigger()
+    measure.actions()[2].trigger()
+    assert widget._snapCurve is reference
+    actions = widget._toolActions
+    for name in ('crosshair', 'measure', 'results'):
+        actions[name].trigger()
+    view = widget.getViewBox()
+    widget.lastMousePos = widget.viewportTransform().map(view.mapViewToScene(QtCore.QPointF(1.1, 2)))
+    widget._updateCrosshair()
+    assert widget._crosshairLines[0].value() == 1
+    assert widget._crosshairLines[1].value() == pytest.approx(1.30103)
+    snap.actions()[0].trigger()
+    ax, _, bx, _ = widget._measurementLines
+    ax.setValue(0.5)
+    bx.setValue(2.1)
+    cursor = widget._plotResults.toPlainText()
+    assert 'Reference\nA Y :    6.32456\nB Y : unavailable' in cursor
+    assert 'Other\nA Y :    3.16228\nB Y : unavailable' in cursor
+
+
+def test_region_data_refresh_is_deferred_while_dragging(qtbot):
+    widget = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    curve = widget.plot([0, 1, 2], [1, 1, 1])
+    widget.show()
+    widget._toolActions['region'].trigger()
+    region = widget._plotResults._region
+    region.setRegion((0, 2))
+    widget._toolActions['results'].trigger()
+    assert 'mean         = 1' in widget._plotResults.toPlainText()
+    region.moving = True
+    curve.setData([0, 1, 2], [3, 3, 3])
+    qtbot.waitUntil(lambda: not widget._measurementTimer.isActive())
+    assert 'mean         = 1' in widget._plotResults.toPlainText()
+    region.moving = False
+    region.sigRegionChangeFinished.emit(region)
+    assert 'mean         = 3' in widget._plotResults.toPlainText()

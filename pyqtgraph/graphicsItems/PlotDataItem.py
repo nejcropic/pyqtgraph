@@ -1767,6 +1767,7 @@ class PlotDataItem(GraphicsObject):
         self._dataset = self._datasetMapped = self._datasetDisplay = None
         self.curve.clear()
         self.scatter.clear()
+        self.sigPlotChanged.emit(self)
 
     def appendData(self, *args, **kwargs):
         pass

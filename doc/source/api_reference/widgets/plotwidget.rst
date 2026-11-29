@@ -14,8 +14,18 @@ Use ``toolbar=True`` to show the optional toolbar. Start with either theme::
     widget = pg.plot([0, 1, 2], [1, 3, 2], toolbar=True, theme='dark')
     widget.setTheme('light')
 
-The sun and moon icons switch between the light and dark themes on the
-same plot. Data, view ranges and tool positions are retained. Explicitly
+Pass an iterable of action names to display a subset, in the standard toolbar
+order. The default names are ``fit``, ``crosshair``, ``measure``, ``region``,
+``results``, ``export``, ``light`` and ``dark``. Add ``curves`` for the
+**Measurement curves** menu and ``system`` for a **System theme** button::
+
+    widget = pg.PlotWidget(
+        theme='system',
+        toolbar=('crosshair', 'measure', 'region', 'results', 'curves', 'system'),
+    )
+
+The sun, moon and system icons select themes on the same plot.
+Data, view ranges and tool positions are retained. Explicitly
 supplied backgrounds, axes, plot items and curve and legend styles take
 precedence. For example, pass ``pen=pg.mkPen(width=2, color='c')`` to
 ``plot()`` for a fixed line color and width. Run **Modern Plot** in the
@@ -28,8 +38,8 @@ be reached with Tab and activated with Space.
 :meth:`ViewBox.autoRange <pyqtgraph.ViewBox.autoRange>`.
 
 **Crosshair** follows the mouse inside the plotting area. The readout shows
-the current :class:`~pyqtgraph.ViewBox` coordinates at the pointer, with no
-snapping to data samples. On logarithmic axes it reports log10 coordinates.
+the current :class:`~pyqtgraph.ViewBox` coordinates at the pointer by default.
+On logarithmic axes it reports log10 coordinates.
 
 **Measure A/B** adds two labeled cursors within the current view. Drag each
 cursor's vertical or horizontal line to position it. The cursors stay at
@@ -38,24 +48,41 @@ to place a fresh pair within the current view.
 
 **X statistics** adds a draggable X interval.
 
-**Results** toggles a floating readout. It shows cursor coordinates and
+**Measurement curves** selects the snap curve and the curves used for A/B
+sample readings and region statistics. These settings are also available via
+``setCursorSnapCurve(curve)`` and ``setMeasurementCurves(curves)`` on a
+widget with a toolbar. Snap mode chooses the closest X in view coordinates
+and uses that sample's Y. Drag the vertical A/B lines to reposition snapped
+cursors. Ties choose the lower X. Duplicate X values use the first valid
+sample at that X in input order. Snap mode skips invalid samples, requires
+a visible curve, and reports unavailable if it has no eligible samples.
+Pass ``None`` to restore free coordinates or the default measurement selection.
+
+**Results** toggles a floating readout. Drag its header to move it within
+the plot. It shows cursor coordinates and
 the signed differences ΔX and ΔY (B minus A), using axis label units when
 available. Logarithmic axes report log10 coordinates. Linear axes also
-show slope when ΔX is nonzero. Frequency is shown for nonzero intervals
+show slope when ΔX is nonzero. The reciprocal interval ``1/abs(ΔX)`` is shown
 on a linear time axis labeled in seconds, milliseconds, microseconds
-or nanoseconds. Cursor positions are free coordinates.
+or nanoseconds. Explicitly selected curves also show their A and B Y values
+and ΔY in original Y units. Each curve is evaluated at the cursor X positions
+independently. Between distinct sample X values, the readout interpolates
+linearly in data units using the neighboring valid samples. Invalid samples
+are skipped, including nonpositive coordinates on log axes. Outside the
+curve's X extent the reading is unavailable. Center-step data uses bin centers
+in view coordinates.
 
 For the selected interval, the readout shows count, minimum, maximum,
-mean, peak-to-peak, RMS and population standard deviation for each visible
+mean, peak-to-peak, RMS and population standard deviation for each selected,
+visible curve. The default selection includes all visible
 :class:`~pyqtgraph.PlotDataItem`. The interval includes both endpoints and
 counts finite original samples, including samples omitted by display
 downsampling. Center-step samples are selected by the center of each bin
 in the view. On a logarithmic X axis the selection is in log10 coordinates.
 Reported Y values use the original data units. Curves with FFT, derivative,
 phase-map or custom item transformations are marked unavailable.
-Region statistics refresh when the overlay opens or the interval changes
-and the drag finishes. To read the latest samples after a data update,
-close and reopen **Results**.
+Region statistics refresh when the overlay opens, a region drag finishes,
+or the measured data or selection changes while the readout is open.
 
 **Export...** opens the export dialog with the current plot selected.
 Choose a format and use the dialog's export or copy controls.
