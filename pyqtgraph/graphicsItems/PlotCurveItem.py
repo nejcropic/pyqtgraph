@@ -247,7 +247,12 @@ class PlotCurveItem(GraphicsObject):
         if cache is not None and cache[0] == (frac, orthoRange):
             return cache[1]
 
-        (x, y) = self.getData()
+        x, y = self.getData()
+        bounds = self._dataBoundsForData(x, y, ax, frac, orthoRange)
+        self._boundsCache[ax] = [(frac, orthoRange), bounds]
+        return bounds
+
+    def _dataBoundsForData(self, x, y, ax, frac, orthoRange):
         if x is None or len(x) == 0:
             return (None, None)
 
@@ -314,7 +319,6 @@ class PlotCurveItem(GraphicsObject):
         if spen is not None and not spen.isCosmetic() and spen.style() != QtCore.Qt.PenStyle.NoPen:
             b = (b[0] - spen.widthF()*0.7072, b[1] + spen.widthF()*0.7072)
 
-        self._boundsCache[ax] = [(frac, orthoRange), b]
         return b
 
     def pixelPadding(self):

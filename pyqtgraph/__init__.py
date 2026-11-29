@@ -160,6 +160,7 @@ from .graphicsItems.LinearRegionItem import *
 from .graphicsItems.PColorMeshItem import *
 from .graphicsItems.PlotCurveItem import *
 from .graphicsItems.PlotDataItem import *
+from .graphicsItems.StreamingPlotDataItem import *
 from .graphicsItems.PlotItem import *
 from .graphicsItems.ROI import *
 from .graphicsItems.ScaleBar import *

@@ -10,6 +10,7 @@ Contents:
 
     config_options
     functions
+    streaming
     graphicsItems/index
     widgets/index
     3dgraphics/index

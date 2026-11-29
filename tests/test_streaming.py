@@ -77,3 +77,59 @@ def test_batch_ingestion_sustains_acquisition_budget():
     # One million values represent 50 seconds at the target acquisition rate.
     assert perf_counter() - started < 5
     assert ring.state().retained == 1_000_000
+
+
+def test_streaming_curve_manual_refresh_and_pan(qtbot, tmp_path):
+    import pyqtgraph as pg
+    from pyqtgraph.exporters import CSVExporter
+
+    plot = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(plot)
+    plot.disableAutoRange()
+    plot.setXRange(90, 100, padding=0)
+    curve = pg.StreamingPlotDataItem(1000)
+    plot.addItem(curve)
+    curve.setClipToView(True)
+    plot.show()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(curve.buffer.extend, np.arange(200), -np.arange(200)).result()
+        with pytest.raises(RuntimeError, match='GUI thread'):
+            pool.submit(curve.refresh).result()
+    assert curve.displayedGeneration is None
+    assert curve.refresh()
+    assert not curve.refresh()
+    assert curve.displayedGeneration == 1
+    x, y = curve.getData()
+    assert len(x) < 20 and x[0] < 90 <= x[-1]
+    np.testing.assert_array_equal(y, -x)
+    np.testing.assert_array_equal(curve.getOriginalDataset()[0], np.arange(200))
+    assert curve.dataBounds(0) == (0, 199)
+    path = tmp_path / 'history.csv'
+    CSVExporter(plot.getPlotItem()).export(str(path))
+    np.testing.assert_array_equal(
+        np.loadtxt(path, delimiter=',', skiprows=1), np.column_stack((np.arange(200), -np.arange(200)))
+    )
+    plot.autoRange(padding=0)
+    lower, upper = plot.getViewBox().viewRange()[0]
+    assert lower <= 0 and upper >= 199
+    plot.setXRange(10, 20, padding=0)
+    assert curve.getData()[0][0] < 10
+    curve.buffer.extend(np.arange(200, 1200), -np.arange(200, 1200))
+    assert curve.displayedGeneration == 1
+    np.testing.assert_array_equal(y, -x)
+    assert curve.refresh()
+    assert curve.displayedGeneration == 2
+
+
+def test_streaming_window_search_across_wrap_and_validation():
+    ring = StreamingBuffer(8, ordered=True)
+    ring.extend(np.arange(6), -np.arange(6))
+    ring.extend(np.arange(6, 11), -np.arange(6, 11))
+    (x, y), state = ring.snapshotWindow(6, 9)
+    np.testing.assert_array_equal(x, [5, 6, 7, 8, 9, 10])
+    np.testing.assert_array_equal(y, -x)
+    assert state.generation == 2
+    for invalid in [[11, 10], [9, 11], [11, np.nan], [np.inf]]:
+        with pytest.raises(ValueError, match='ordered'):
+            ring.extend(invalid, invalid)
+    assert ring.state() == state

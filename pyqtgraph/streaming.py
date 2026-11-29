@@ -1,5 +1,7 @@
 """Bounded storage for streaming plots."""
 
+from bisect import bisect_left, bisect_right
+import math
 from operator import index
 from threading import Lock
 from typing import NamedTuple
@@ -28,8 +30,10 @@ class StreamingBuffer:
     in each independently owned snapshot.
     """
 
-    def __init__(self, capacity):
+    def __init__(self, capacity, *, ordered=False):
+        """Require finite, nondecreasing x values when `ordered` is true."""
         self._capacity = self._size_arg(capacity, 'capacity', 1)
+        self._ordered = ordered
         self._data = np.empty((2, self._capacity), dtype=np.float64)
         self._size = self._end = self._generation = self._received = 0
         self._lock = Lock()
@@ -59,8 +63,12 @@ class StreamingBuffer:
         count = len(x)
         if count == 0:
             return
+        if self._ordered and (not np.isfinite(x).all() or np.any(x[1:] < x[:-1])):
+            raise ValueError('ordered x batches must be finite and nondecreasing')
 
         with self._lock:
+            if self._ordered and self._size and x[0] < self._data[0, self._end - 1]:
+                raise ValueError('ordered x must not precede the latest sample')
             if count >= self.capacity:
                 self._data[0] = x[-self.capacity:]
                 self._data[1] = y[-self.capacity:]
@@ -95,6 +103,50 @@ class StreamingBuffer:
         with self._lock:
             size = self._size if limit is None else min(self._size, limit)
             return self._copy((self._end - size) % self.capacity, size), self._state()
+
+    def latestX(self):
+        """Return the most recently appended x value, or None."""
+        with self._lock:
+            return float(self._data[0, self._end - 1]) if self._size else None
+
+    def _xBounds(self):
+        with self._lock:
+            if not self._size:
+                return np.empty(0)
+            return self._data[0, [(self._end - self._size) % self.capacity, self._end - 1]]
+
+    def snapshotWindow(self, lower, upper, *, padding=1):
+        """Copy a closed x interval plus up to `padding` neighbors on each side.
+
+        Returns ``((x, y), state)``. Requires an ordered buffer.
+        """
+        padding = self._size_arg(padding, 'padding', 0)
+        if math.isnan(lower) or math.isnan(upper) or lower > upper:
+            raise ValueError('invalid x interval')
+        if not self._ordered:
+            raise ValueError('window snapshots require an ordered buffer')
+        return self._snapshotWindow(lower, upper, padding, None)
+
+    def _snapshotWindow(self, lower, upper, padding, target):
+        with self._lock:
+            size = self._size
+            start = (self._end - size) % self.capacity
+            tail = min(size, self.capacity - start)
+            first = self._data[0, start:start + tail]
+            second = self._data[0, :size - tail]
+            if target and size > 1:
+                span = float(self._data[0, self._end - 1]) - float(first[0])
+                if span > 0:
+                    factor = (upper - lower) / span * (size - 1) / target
+                    if math.isfinite(factor):
+                        padding = max(padding, int(factor))
+            # Each physical segment is sorted, and every first-segment x is
+            # less than or equal to every second-segment x.
+            left = bisect_left(first, lower) + bisect_left(second, lower)
+            right = bisect_right(first, upper) + bisect_right(second, upper)
+            left = max(0, left - padding)
+            right = min(size, right + padding)
+            return self._copy((start + left) % self.capacity, right - left), self._state()
 
     def _copy(self, start, size):
         tail = min(size, self.capacity - start)
