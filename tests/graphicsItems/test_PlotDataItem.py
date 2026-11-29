@@ -269,6 +269,59 @@ def test_downsampling_with_connect():
 
     w.close()
 
+
+def test_peak_retains_partial_bin_and_original_extrema_order():
+    item = pg.PlotDataItem(np.arange(7), [1, -5, 4, 2, 3, 8, -9])
+    item.setDownsampling(4, method='peak')
+    x, y = item.getData()
+    np.testing.assert_array_equal(x, [1, 2, 5, 6])
+    np.testing.assert_array_equal(y, [-5, 4, 8, -9])
+
+
+@pytest.mark.parametrize('connect', ['auto', 'finite', np.array([1, 0, 0, 1, 1, 1], dtype=bool)])
+def test_peak_keeps_finite_extrema_on_both_sides_of_gap(connect):
+    item = pg.PlotDataItem(np.arange(6), [1, 9, np.nan, -8, 4, 1], connect=connect)
+    item.setDownsampling(10, method='peak')
+    x, y = item.getData()
+    np.testing.assert_array_equal(x, [0, 1, 3, 4])
+    np.testing.assert_array_equal(y, [1, 9, -8, 4])
+    assert not item.curve.opts['connect'][1]
+    assert sum(item.curve.getPath().elementAt(i).isMoveTo()
+               for i in range(item.curve.getPath().elementCount())) == 2
+
+
+@pytest.mark.parametrize('method', ['subsample', 'mean', 'peak'])
+def test_center_step_downsampling_keeps_terminal_edge(method):
+    item = pg.PlotDataItem(
+        np.arange(6), [0, -3, 4, 5, -6], stepMode='center', symbol='o'
+    )
+    item.setDownsampling(3, method=method)
+    x, y = item.getData()
+    assert x[0] == 0 and x[-1] == 5
+    assert len(x) == len(y) + 1
+    assert np.all(np.diff(x) > 0)
+    assert not item.curve.getPath().isEmpty()
+    np.testing.assert_array_equal(item.scatter.getData()[0], (x[:-1] + x[1:]) / 2)
+
+
+def test_subsampling_does_not_bridge_connection_mask():
+    item = pg.PlotDataItem(np.arange(8), np.arange(8),
+                           connect=np.array([1, 0, 1, 1, 1, 1, 1, 1], dtype=bool))
+    item.setDownsampling(3, method='subsample')
+    x, _ = item.getData()
+    assert x[0] == 0 and x[1] == 2
+    assert not item.curve.opts['connect'][0]
+
+
+def test_center_step_mask_breaks_between_intervals():
+    item = pg.PlotDataItem(np.arange(4), [2, 5, 8], stepMode='center',
+                           connect=np.array([False, True, True]))
+    item.setDownsampling(4, method='peak')
+    path = item.curve.getPath()
+    assert path.elementCount() == 6
+    assert path.elementAt(2).isMoveTo()
+    assert path.elementAt(2).x == 1 and path.elementAt(2).y == 5
+
 def test_auto_downsampling_uses_finite_x_for_spacing():
     w = pg.PlotWidget()
     w.disableAutoRange()
@@ -278,12 +331,16 @@ def test_auto_downsampling_uses_finite_x_for_spacing():
 
     finite_x = np.arange(16, dtype=float)
     with_gaps = np.insert(finite_x, [0, 7, len(finite_x)], [-np.inf, np.nan, np.inf])
-    for x, step in ((finite_x, 4), (with_gaps, 4), (np.full(16, np.nan), 1)):
+    for x, selected in (
+        (finite_x, np.arange(0, 16, 4)),
+        (with_gaps, [1, 5, 9, 13, 17]),
+        (np.full(16, np.nan), np.arange(16)),
+    ):
         y = np.arange(len(x), dtype=float)
         item.setData(x, y)
         actual_x, actual_y = item.getData()
-        np.testing.assert_array_equal(actual_x, x[::step])
-        np.testing.assert_array_equal(actual_y, y[::step])
+        np.testing.assert_array_equal(actual_x, x[selected])
+        np.testing.assert_array_equal(actual_y, y[selected])
 
     w.close()
 
@@ -319,7 +376,7 @@ def test_dynamic_range_reuses_peak_geometry_within_hysteresis(with_mask):
     item.setDownsampling(ds=4, method='peak')
     item.setDynamicRangeLimit(10)
     previous_x, previous_y = item.getData()
-    np.testing.assert_array_equal(previous_y, np.tile([19, -19], 6))
+    np.testing.assert_array_equal(previous_y, np.tile([-19, 19], 6))
 
     with patch.object(np, 'empty', wraps=np.empty) as empty:
         w.setYRange(-1.1, 1.1, padding=0)
@@ -335,7 +392,7 @@ def test_dynamic_range_reuses_peak_geometry_within_hysteresis(with_mask):
 
     # A large zoom crosses the hysteresis threshold and needs fresh geometry.
     w.setYRange(-0.01, 0.01, padding=0)
-    np.testing.assert_allclose(item.getData()[1], np.tile([0.19, -0.19], 6))
+    np.testing.assert_allclose(item.getData()[1], np.tile([-0.19, 0.19], 6))
     np.testing.assert_array_equal(item.getOriginalDataset()[1], y)
     w.close()
 

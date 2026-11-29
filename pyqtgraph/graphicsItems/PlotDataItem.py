@@ -13,6 +13,7 @@ from ..Qt import QtCore, QtGui, QtWidgets
 from .GraphicsObject import GraphicsObject
 from .PlotCurveItem import PlotCurveItem
 from .ScatterPlotItem import ScatterPlotItem
+from ._plotDownsampling import reducePlotData
 
 __all__ = ['PlotDataItem']
 
@@ -1045,10 +1046,13 @@ class PlotDataItem(GraphicsObject):
             
             * `subsample` - Downsample by taking the first of `N` samples. This method
               is the fastest, but least accurate.
-            * `mean` - Downsample by taking the mean of `N` samples.
-            * `peak` - Downsample by drawing a saw wave that follows the min and max of
-              the original data. This method produces the best visual representation of
-              the data but is slower.
+            * `mean` - Downsample by taking the mean of each bin of up to `N` samples.
+            * `peak` - Keep each bin's minimum and maximum in their original
+              sample order, including the final partial bin.
+
+        Reduction preserves breaks between connected runs. Center steps keep their
+        outer edges, and data with independent pairs or discontinuous steps keeps
+        its original geometry.
         """
         changed = False
         if ds is not None and self.opts['downsample'] != ds:
@@ -1578,6 +1582,9 @@ class PlotDataItem(GraphicsObject):
                     x0 = fn.clip_scalar(x0, 0, sample_count)
                     x1 = bisect.bisect_left(x, view_range.right(), hi=sample_count) + ds
                     x1 = fn.clip_scalar(x1, x0, sample_count)
+                    if self.opts['stepMode'] is None and isinstance(self.opts['connect'], str) and self.opts['connect'] == 'pairs':
+                        x0 -= x0 % 2
+                        x1 = min(sample_count, x1 + x1 % 2)
                     x = x[x0:x1 + extra_edge]
                     y = y[x0:x1]
                     if connect is not None:
@@ -1616,44 +1623,19 @@ class PlotDataItem(GraphicsObject):
                             view_range.top() + limit * view_height,
                         )
 
-        # A connection mask still needs reduction even when x and y are reused.
-        if ds > 1 and (not reuse_clipped or connect is not None):
-            if self.opts['downsampleMethod'] == 'subsample':
-                x = x[::ds]
-                y = y[::ds]
-                if connect is not None:
-                    connect = connect[::ds]
-            elif self.opts['downsampleMethod'] == 'mean':
-                n = len(x) // ds
-                # start of x-values try to select a somewhat centered point
-                stx = ds // 2
-                x = x[stx:stx + n * ds:ds]
-                y = y[:n * ds].reshape(n, ds).mean(axis=1)
-                if connect is not None:
-                    connect = connect[:n*ds].reshape(n,ds).all(axis=1)
-            elif self.opts['downsampleMethod'] == 'peak':
-                n = len(x) // ds
-                x1 = np.empty((n, 2))
-                # start of x-values; try to select a somewhat centered point
-                stx = ds // 2
-                x1[:] = x[stx:stx + n * ds:ds, np.newaxis]
-                x = x1.reshape(n * 2)
-                y1 = np.empty((n, 2))
-                y2 = y[:n * ds].reshape((n, ds))
-                y1[:, 0] = y2.max(axis=1)
-                y1[:, 1] = y2.min(axis=1)
-                y = y1.reshape(n * 2)
-                if connect is not None:
-                    c = np.ones((n*2), dtype=bool)
-                    c[1::2] = connect[:n*ds].reshape(n,ds).all(axis=1)
-                    connect = c
-
         if reuse_clipped:
             x = self._datasetDisplay.x
             y = self._datasetDisplay.y
-        elif clip_limits is not None:
-            y = fn.clip_array(y, *clip_limits)
-            self._drlLastClip = clip_limits
+            connect = self._datasetDisplay.connect
+        else:
+            if ds > 1:
+                x, y, connect = reducePlotData(
+                    x, y, ds, self.opts['downsampleMethod'], self.opts['stepMode'],
+                    self.opts['connect'], connect, xAllFinite or x_checked_finite, yAllFinite,
+                )
+            if clip_limits is not None:
+                y = fn.clip_array(y, *clip_limits)
+                self._drlLastClip = clip_limits
         self._datasetDisplay = PlotDataset(x, y, xAllFinite, yAllFinite, connect)
         self.setProperty('xViewRangeWasChanged', False)
         self.setProperty('yViewRangeWasChanged', False)

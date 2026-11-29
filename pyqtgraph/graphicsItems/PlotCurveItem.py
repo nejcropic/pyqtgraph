@@ -629,6 +629,17 @@ class PlotCurveItem(GraphicsObject):
             y[[0, -1]] = baseline
         return x, y
 
+    def _stepConnect(self, baseline):
+        connect = self.opts['connect']
+        if self.opts['stepMode'] and isinstance(connect, np.ndarray) and len(connect) == len(self.yData):
+            expanded = np.ones(2 * len(connect), dtype=bool)
+            expanded[1::2] = connect
+            if baseline is not None:
+                expanded = np.r_[True, expanded, True]
+                expanded[-3] = True
+            return expanded
+        return connect
+
     def generatePath(self, x, y):
         if self.opts['stepMode']:
             x, y = self._generateStepModeData(
@@ -641,7 +652,7 @@ class PlotCurveItem(GraphicsObject):
         return fn.arrayToQPath(
             x,
             y,
-            connect=self.opts['connect'],
+            connect=self._stepConnect(self.opts['fillLevel']),
             finiteCheck=not self.opts['skipFiniteCheck']
         )
 
@@ -715,7 +726,7 @@ class PlotCurveItem(GraphicsObject):
             self._lineSegments = arraytoline.arrayToLineSegments(
                 x,
                 y,
-                connect=self.opts['connect'],
+                connect=self._stepConnect(self.opts['fillLevel']),
                 finiteCheck=not self.opts['skipFiniteCheck'],
                 out=self._lineSegments
             )
