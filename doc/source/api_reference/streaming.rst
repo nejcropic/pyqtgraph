@@ -31,6 +31,14 @@ which correspond to ``curve.displayedGeneration``. ``buffer.state()`` reports
 the live generation and the retained and expired sample counts. Snapshots
 remain independent of subsequent appends.
 
+Call ``widget.startStreaming(60)`` to refresh all visible streaming items in
+one widget at a target of 60 Hz. One timer serves the widget. Unchanged
+generations are skipped when the viewport is unchanged. Call
+``pauseStreaming()`` and ``resumeStreaming()`` to suspend and restore automatic
+refresh at the same cadence. Use ``stopStreaming()`` and ``startStreaming()``
+to stop and start the timer. Manual refresh and viewport changes still work
+while the timer is paused or stopped. Each widget controls its own timer.
+
 .. autoclass:: pyqtgraph.StreamingPlotDataItem
     :members: buffer, displayedGeneration, refresh
 

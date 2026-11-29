@@ -133,3 +133,48 @@ def test_streaming_window_search_across_wrap_and_validation():
         with pytest.raises(ValueError, match='ordered'):
             ring.extend(invalid, invalid)
     assert ring.state() == state
+
+
+def test_widget_scheduler_pause_restart_and_independence(qtbot):
+    import pyqtgraph as pg
+    from pyqtgraph.Qt import QtCore
+
+    plots = [pg.PlotWidget(toolbar=True), pg.PlotWidget()]
+    qtbot.addWidget(plots[1])
+    curves = []
+    for plot in plots:
+        plot.disableAutoRange()
+        curve = pg.StreamingPlotDataItem(10)
+        plot.addItem(curve)
+        curve.buffer.extend([0, 1], [1, 2])
+        curves.append(curve)
+        plot.show()
+    first, second = plots
+    a, b = curves
+    second.setXLink(first)
+    first.startStreaming(60)
+    qtbot.waitUntil(lambda: a.displayedGeneration == 1)
+    assert b.displayedGeneration is None
+    second.startStreaming(30)
+    qtbot.waitUntil(lambda: b.displayedGeneration == 1)
+    first.pauseStreaming()
+    a.buffer.extend([2], [3])
+    b.buffer.extend([2], [3])
+    qtbot.waitUntil(lambda: b.displayedGeneration == 2)
+    assert a.displayedGeneration == 1
+    first.resumeStreaming()
+    qtbot.waitUntil(lambda: a.displayedGeneration == 2)
+    first.stopStreaming()
+    a.buffer.extend([3], [4])
+    with pytest.raises(RuntimeError, match='startStreaming'):
+        first.resumeStreaming()
+    first.startStreaming(60)
+    qtbot.waitUntil(lambda: a.displayedGeneration == 3)
+    destroyed = []
+    first.destroyed.connect(lambda: destroyed.append(True))
+    first.close()
+    first.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert destroyed
+    b.buffer.extend([3], [4])
+    qtbot.waitUntil(lambda: b.displayedGeneration == 3)
