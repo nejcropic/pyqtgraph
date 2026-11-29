@@ -19,7 +19,8 @@ def tmp_h5(tmp_path):
 
 
 @pytest.mark.parametrize("combine", [False, True])
-def test_HDF5Exporter(tmp_h5, combine):
+@pytest.mark.parametrize("theme", [None, 'light', 'dark'])
+def test_HDF5Exporter(tmp_h5, combine, theme, qtbot):
     # Test export with multiple curves of different size.
     # Tests both options for stacking the data (columnMode).
     x1 = np.linspace(0, 1, 10)
@@ -27,7 +28,8 @@ def test_HDF5Exporter(tmp_h5, combine):
     x2 = np.linspace(0, 1, 100)
     y2 = np.cos(x2)
 
-    plt = pg.PlotWidget()
+    plt = pg.PlotWidget(theme=theme, toolbar=theme is not None)
+    qtbot.addWidget(plt)
     plt.show()
     plt.plot(x=x1, y=y1)
     plt.plot(x=x2, y=y2)

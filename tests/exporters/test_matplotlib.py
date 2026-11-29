@@ -10,8 +10,10 @@ pytestmark = pytest.mark.filterwarnings("ignore:.*AA_UseHighDpiPixmaps:Deprecati
 app = pg.mkQApp()
 
 
-def test_MatplotlibExporter():
-    plt = pg.PlotWidget()
+@pytest.mark.parametrize('theme', [None, 'light', 'dark'])
+def test_MatplotlibExporter(qtbot, theme):
+    plt = pg.PlotWidget(theme=theme, toolbar=theme is not None)
+    qtbot.addWidget(plt)
     plt.show()
 
     # curve item
@@ -23,6 +25,9 @@ def test_MatplotlibExporter():
 
     exp = MatplotlibExporter(plt.getPlotItem())
     exp.export()
+    window = MatplotlibExporter.windows.pop()
+    qtbot.addWidget(window)
+    assert len(window.getFigure().axes[0].lines) == 3
 
 def test_MatplotlibExporter_nonplotitem():
     # attempting to export something other than a PlotItem raises an exception
