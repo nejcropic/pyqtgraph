@@ -552,6 +552,7 @@ class PlotDataItem(GraphicsObject):
     """
 
     sigPlotChanged = QtCore.Signal(object)
+    _sigOriginalDataCleared = QtCore.Signal()
     sigClicked = QtCore.Signal(object, object)
     sigPointsClicked = QtCore.Signal(object, object, object)
     sigPointsHovered = QtCore.Signal(object, object, object)
@@ -1767,7 +1768,7 @@ class PlotDataItem(GraphicsObject):
         self._dataset = self._datasetMapped = self._datasetDisplay = None
         self.curve.clear()
         self.scatter.clear()
-        self.sigPlotChanged.emit(self)
+        self._sigOriginalDataCleared.emit()
 
     def appendData(self, *args, **kwargs):
         pass

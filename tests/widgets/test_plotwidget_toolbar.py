@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 import pyqtgraph as pg
@@ -272,7 +273,8 @@ def test_select_curves_and_snap_to_original_samples(qtbot):
     assert 'Second' in cursor and 'B Y :          2' in cursor
     assert 'Second' in region and 'First' not in region
 
-    first.clear()
+    with qtbot.assertNotEmitted(first.sigPlotChanged):
+        first.clear()
     qtbot.waitUntil(lambda: not ay.isVisible())
     assert 'Snap sample unavailable' in widget._plotResults.toPlainText()
     widget.setCursorSnapCurve(None)
@@ -425,3 +427,55 @@ def test_delete_widget_leaves_link_safe(qtbot):
     qtbot.waitUntil(lambda: not pg.Qt.isQObjectAlive(first))
     assert second.getViewBox().linkedView(0) is None
     assert not pg.Qt.isQObjectAlive(source)
+
+
+def test_sorted_region_limits_finiteness_checks_to_selected_samples(qtbot, monkeypatch):
+    widget = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    x = np.arange(10_000, dtype=float)
+    y = x.copy()
+    y[1000] = np.nan
+    curve = widget.plot(x, y)
+    widget.show()
+    widget._toolActions['region'].trigger()
+    results = widget._plotResults
+    results._region.setRegion((100, 110))
+    widget._toolActions['results'].trigger()
+    finite = np.isfinite
+    inspected = []
+
+    def record(values, *args, **kwargs):
+        inspected.append(np.size(values))
+        return finite(values, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(np, 'isfinite', record)
+        results._region.setRegion((999, 1001))
+    assert max(inspected) == 3
+    assert 'n            = 2' in results.toPlainText()
+    x = x[::-1].copy()
+    x[5000] = 1000
+    curve.setData(x, 2 * x)
+    qtbot.waitUntil(lambda: 'n            = 4' in results.toPlainText())
+    assert 'mean         = 2000' in results.toPlainText()
+
+
+def test_unselected_snap_curve_update_skips_region_stats(qtbot, monkeypatch):
+    widget = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    snap = widget.plot([0, 2], [1, 3])
+    measured = widget.plot([0, 1, 2], [6, 5, 4])
+    widget.show()
+    widget.setCursorSnapCurve(snap)
+    widget.setMeasurementCurves([measured])
+    for name in ('measure', 'region', 'results'):
+        widget._toolActions[name].trigger()
+    qtbot.waitUntil(lambda: not widget._measurementTimer.isActive())
+
+    def unexpected_region_report():
+        pytest.fail('Changing a snap-only curve should not recompute region statistics.')
+
+    monkeypatch.setattr(widget._plotResults, '_regionReport', unexpected_region_report)
+    snap.setData([0, 2], [4, 6])
+    qtbot.waitUntil(lambda: not widget._measurementTimer.isActive())
+    assert widget._measurementLines[1].value() in (4, 6)

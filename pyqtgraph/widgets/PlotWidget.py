@@ -144,6 +144,7 @@ class PlotWidget(GraphicsView):
         self._watchedCurves = set()
         self._cursorSamples = {}
         self._placingMeasurement = False
+        self._regionDirty = False
         self._managePlotTheme = plotItem is None
         self._manageBackground = isinstance(background, str) and background == 'default'
         self._themeName = self._validateTheme(theme)
@@ -291,7 +292,7 @@ class PlotWidget(GraphicsView):
             action.setVisible(name in tools)
         self._measurementTimer = QtCore.QTimer(self)
         self._measurementTimer.setSingleShot(True)
-        self._measurementTimer.timeout.connect(self._refreshMeasurements)
+        self._measurementTimer.timeout.connect(self._flushMeasurements)
         self.plotItem._sigMeasurementCurvesChanged.connect(self._curveListChanged)
         for toggle in self._measurementModeControls():
             toggle.toggled.connect(self._queueMeasurements)
@@ -330,7 +331,7 @@ class PlotWidget(GraphicsView):
             raise ValueError('The snap curve must be a PlotDataItem in this plot')
         self._snapCurve = curve
         self._watchMeasurementCurves()
-        self._refreshMeasurements()
+        self._refreshMeasurements(refreshRegion=False)
 
     @QtCore.Slot()
     def _populateCurveMenu(self):
@@ -367,6 +368,11 @@ class PlotWidget(GraphicsView):
             self._snapCurve = None
         if self._plotResults.curves is not None:
             self._plotResults.curves = tuple(curve for curve in self._plotResults.curves if curve in current)
+        if 'curves' in self._toolActions:
+            if self._curveMenu.isVisible():
+                self._populateCurveMenu()
+            else:
+                self._curveMenu.clear()
         self._watchMeasurementCurves()
         self._queueMeasurements()
 
@@ -383,25 +389,39 @@ class PlotWidget(GraphicsView):
                 curves.update(selected)
         for curve in self._watchedCurves - curves:
             curve.sigPlotChanged.disconnect(self._queueMeasurements)
+            curve._sigOriginalDataCleared.disconnect(self._queueMeasurements)
             curve.visibleChanged.disconnect(self._queueMeasurements)
             self._cursorSamples.pop(curve, None)
         for curve in curves - self._watchedCurves:
             curve.sigPlotChanged.connect(self._queueMeasurements)
+            curve._sigOriginalDataCleared.connect(self._queueMeasurements)
             curve.visibleChanged.connect(self._queueMeasurements)
         self._watchedCurves = curves
 
     @QtCore.Slot()
     def _queueMeasurements(self):
-        if self._watchedCurves or self._resultsAction.isChecked() or self._measurementLines:
+        if self._watchedCurves or self._resultsAction.isChecked() or self._measurementLines or self._crosshairInside:
+            sender = self.sender()
+            selected = self._plotResults.curves
+            if self._regionStatsAction.isChecked() and (
+                selected is None or not isinstance(sender, PlotDataItem) or sender in selected
+            ):
+                self._regionDirty = True
             self._measurementTimer.start(0)
 
     @QtCore.Slot()
-    def _refreshMeasurements(self):
+    def _flushMeasurements(self):
+        dirty = self._regionDirty
+        self._regionDirty = False
+        self._refreshMeasurements(refreshRegion=dirty)
+
+    def _refreshMeasurements(self, *, refreshRegion=True):
         if self._measurementLines:
             self._updateMeasurementReadout()
         if self._crosshairInside:
             self._updateCrosshair()
-        self._plotResults.refreshRegion()
+        if refreshRegion:
+            self._plotResults.refreshRegion()
 
     def _samplesFor(self, curve):
         if not curve.isVisible() or not _curveCanMeasure(curve, self.plotItem.getViewBox()):
@@ -693,7 +713,7 @@ class PlotWidget(GraphicsView):
 
     def _renderMeasurementResults(self, painter, target, source):
         results = self._plotResults
-        if not results.isVisible():
+        if not results.isVisible() or source.isEmpty():
             return
         transform, invertible = self.viewportTransform().inverted()
         if not invertible:
@@ -742,6 +762,8 @@ class PlotWidget(GraphicsView):
             self._snapCurve = None
             self._plotResults.curves = None
             self._cursorSamples.clear()
+            if 'curves' in self._toolActions:
+                self._curveMenu.clear()
             self.plotItem.sigRangeChanged.disconnect(self.viewRangeChanged)
         self.plotItem.close()
         self.plotItem = None

@@ -1,3 +1,6 @@
+import math
+import weakref
+
 import numpy as np
 
 from ..graphicsItems.LinearRegionItem import LinearRegionItem
@@ -86,6 +89,10 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         self._theme = None
         self._cursorText = ''
         self._regionText = ''
+        self._regionOrder = weakref.WeakKeyDictionary()
+        self._shownText = ''
+        self._lineWidths = {}
+        self._textMetrics = None
         self.curves = None
         self._offset = None
         self._dragStart = None
@@ -114,6 +121,7 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
             self._region.sigRegionChangeFinished.disconnect(self.refreshRegion)
             view.removeItem(self._region)
             self._region = None
+            self._regionOrder.clear()
 
     def setTheme(self, theme):
         self._theme = theme
@@ -138,8 +146,9 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         if self.isHidden():
             return
         text = '\n\n'.join(section for section in (self._cursorText, self._regionText) if section)
-        if self.toPlainText() != text:
+        if self._shownText != text:
             scroll = self.verticalScrollBar().value()
+            self._shownText = text
             self.setPlainText(text)
             self.place()
             self.verticalScrollBar().setValue(scroll)
@@ -152,6 +161,9 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
                 self._dragStart = point, self.pos()
                 return True
             if self._dragStart is not None and kind == QtCore.QEvent.Type.MouseMove:
+                if not event.buttons() & QtCore.Qt.MouseButton.LeftButton:
+                    self._dragStart = None
+                    return False
                 start, origin = self._dragStart
                 point = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
                 self._offset = origin + point - start - self._bounds().topLeft()
@@ -181,8 +193,14 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         if bounds.isEmpty():
             return
         metrics = self.fontMetrics()
-        lines = self.toPlainText().splitlines()
-        width = max(map(metrics.horizontalAdvance, [self._handle.text(), *lines])) + 30
+        lines = self._shownText.splitlines()
+        previous = self._lineWidths if metrics == self._textMetrics else {}
+        self._textMetrics = metrics
+        self._lineWidths = {
+            line: previous[line] if line in previous else metrics.horizontalAdvance(line)
+            for line in dict.fromkeys([self._handle.text(), *lines])
+        }
+        width = max(self._lineWidths.values()) + 30
         width = min(max(160, width), bounds.width())
         height_limit = min(max(40, bounds.height() // 2), bounds.height())
         line_height = metrics.lineSpacing()
@@ -194,8 +212,12 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         offset = self._offset if self._offset is not None else QtCore.QPoint(0, bounds.height() - height)
         x = bounds.left() + max(0, min(offset.x(), bounds.width() - width))
         y = bounds.top() + max(0, min(offset.y(), bounds.height() - height))
-        self.setGeometry(x, y, width, height)
-        self._handle.setGeometry(1, 1, max(0, width - 2), handle_height)
+        geometry = QtCore.QRect(x, y, width, height)
+        if self.geometry() != geometry:
+            self.setGeometry(geometry)
+        handle = QtCore.QRect(1, 1, max(0, width - 2), handle_height)
+        if self._handle.geometry() != handle:
+            self._handle.setGeometry(handle)
 
     @QtCore.Slot()
     def refreshRegion(self):
@@ -228,20 +250,35 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
 
     def _curveStats(self, curve, lower, upper):
         x, y = curve.getOriginalDataset()
-        if x is None:
+        if x is None or math.isnan(lower) or math.isnan(upper):
             return self.tr('n = 0')
-        if curve.opts['logMode'][0]:
-            with np.errstate(divide='ignore', invalid='ignore'):
-                x = np.log10(x)
-        if curve.opts['stepMode'] == 'center':
-            x = 0.5 * x[:-1] + 0.5 * x[1:]
-        selected = np.isfinite(x) & (lower <= x) & (x <= upper) & np.isfinite(y)
-        values = y[selected].astype(np.float64, copy=False)
+        log_x = curve.opts['logMode'][0]
+        center = curve.opts['stepMode'] == 'center'
+        if not (log_x or center) and self._canSliceRegion(curve, x):
+            start = x.searchsorted(lower, side='left')
+            end = x.searchsorted(upper, side='right')
+            values = y[start:end]
+            finite = np.isfinite(values)
+            if not finite.all():
+                values = values[finite]
+        else:
+            if log_x:
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    x = np.log10(x)
+            if center:
+                x = 0.5 * x[:-1] + 0.5 * x[1:]
+            selected = np.isfinite(x) & (lower <= x) & (x <= upper) & np.isfinite(y)
+            values = y[selected]
         if not values.size:
             return self.tr('n = 0')
+        values = values.astype(np.float64, copy=False)
         minimum, maximum = float(values.min()), float(values.max())
         scale = max(abs(minimum), abs(maximum)) or 1.0
         scaled = values / scale
+        mean = float(scaled.mean())
+        scaled -= mean
+        np.square(scaled, out=scaled)
+        std = math.sqrt(scaled.mean())
         axis = self._plot.getAxis('left')
         unit = f' {axis.labelUnits}' if axis.labelUnits else ''
         stats = (
@@ -249,9 +286,20 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
             (self.tr('min'), f'{minimum:.6g}{unit}'),
             (self.tr('max'), f'{maximum:.6g}{unit}'),
             (self.tr('peak-to-peak'), f'{maximum - minimum:.6g}{unit}'),
-            (self.tr('mean'), f'{scale * scaled.mean():.6g}{unit}'),
-            (self.tr('RMS'), f'{scale * np.sqrt(np.mean(scaled ** 2)):.6g}{unit}'),
-            (self.tr('Std. dev.'), f'{scale * scaled.std():.6g}{unit}'),
+            (self.tr('mean'), f'{scale * mean:.6g}{unit}'),
+            (self.tr('RMS'), f'{scale * math.hypot(mean, std):.6g}{unit}'),
+            (self.tr('Std. dev.'), f'{scale * std:.6g}{unit}'),
         )
         width = max(len(label) for label, _ in stats)
         return '\n'.join(f'{label:<{width}} = {value}' for label, value in stats)
+
+    def _canSliceRegion(self, curve, x):
+        # Searching a contiguous float64 array with float bounds avoids a cast or copy.
+        if x.dtype != np.float64 or not x.flags.c_contiguous or not x.size:
+            return False
+        cached = self._regionOrder.get(curve)
+        if cached is not None and cached[0]() is x:
+            return cached[1]
+        ordered = math.isfinite(x[0]) and math.isfinite(x[-1]) and (x[1:] >= x[:-1]).all()
+        self._regionOrder[curve] = weakref.ref(x), ordered
+        return ordered
