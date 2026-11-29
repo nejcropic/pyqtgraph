@@ -332,3 +332,96 @@ def test_region_data_refresh_is_deferred_while_dragging(qtbot):
     region.moving = False
     region.sigRegionChangeFinished.emit(region)
     assert 'mean         = 3' in widget._plotResults.toPlainText()
+
+
+def test_toolbar_overflow_in_a_dynamic_layout(qtbot):
+    parent = QtWidgets.QWidget()
+    qtbot.addWidget(parent)
+    layout = QtWidgets.QVBoxLayout(parent)
+    widget = pg.PlotWidget(toolbar=('fit', 'crosshair', 'measure', 'region', 'results',
+                                    'curves', 'export', 'light', 'dark', 'system'), theme='dark')
+    layout.addWidget(widget)
+    parent.resize(190, 220)
+    parent.show()
+    toolbar = widget._plotToolbar
+    extension = toolbar.findChild(QtWidgets.QToolButton, 'qt_toolbar_ext_button')
+    assert extension.isVisible()
+    assert widget._toolActions['system'] in extension.menu().actions()
+    assert widget._crosshairReadout in extension.menu().actions()
+    widget._toolActions['crosshair'].trigger()
+    widget._crosshairReadout.setText('X: 12  Y: 5')
+    widget._hideCrosshair()
+    label = widget._crosshairReadout.requestWidget(extension.menu())
+    assert label.text() == 'X: 12  Y: 5'
+    widget._crosshairReadout.releaseWidget(label)
+    parent.resize(960, 300)
+    qtbot.waitUntil(lambda: not extension.isVisible())
+    assert toolbar.geometry().bottom() + 1 == widget.viewport().geometry().top()
+
+
+def test_drag_results_and_close_linked_widgets(qtbot):
+    parent = QtWidgets.QWidget()
+    qtbot.addWidget(parent)
+    layout = QtWidgets.QVBoxLayout(parent)
+    first = pg.PlotWidget(toolbar=True, theme='light')
+    second = pg.PlotWidget(toolbar=True, theme='dark')
+    for widget in (first, second):
+        layout.addWidget(widget)
+        widget.plot([0, 3, 6], [0, 5, 10], name='Samples')
+    parent.resize(760, 640)
+    parent.show()
+    second.setXLink(first)
+    first.setRange(xRange=(1, 5), yRange=(0, 10), padding=0)
+    for widget in (first, second):
+        for name in ('measure', 'region', 'results'):
+            widget._toolActions[name].trigger()
+    first.setCursorSnapCurve(first.listDataItems()[0])
+    first.setMeasurementCurves([])
+    first._plotResults._region.setRegion((1, 3))
+    assert second.viewRange()[0] == pytest.approx(first.viewRange()[0])
+    assert second._plotResults._region.getRegion() != (1, 3)
+    assert second._snapCurve is None and second._plotResults.curves is None
+    assert second.backgroundBrush().color().name() == '#111827'
+
+    overlay = first._plotResults
+    origin = overlay.pos()
+    start = QtCore.QPointF(20, 6)
+    mouseDrag(overlay._handle, start, start + QtCore.QPointF(100, -65), QtCore.Qt.MouseButton.LeftButton)
+    moved = overlay.pos()
+    assert moved == origin + QtCore.QPoint(100, -65)
+    first.setTheme('dark')
+    first._toolActions['results'].trigger()
+    first._toolActions['results'].trigger()
+    assert overlay.pos() == moved
+    parent.resize(200, 180)
+    qtbot.waitUntil(lambda: first.viewport().geometry().contains(overlay.geometry()))
+    parent.resize(760, 640)
+    qtbot.waitUntil(lambda: overlay.pos() == moved)
+
+    source = first.getViewBox()
+    curve = first.listDataItems()[0]
+    curve.setData([0, 3, 6], [2, 4, 6])
+    assert first._measurementTimer.isActive()
+    first.close()
+    assert not first._measurementTimer.isActive()
+    assert not first._watchedCurves
+    assert second.getViewBox().linkedView(0) is None
+    assert source not in source.AllViews
+    curve.setData([0, 3, 6], [1, 3, 5])
+    assert not first._measurementTimer.isActive()
+    assert second._plotResults.isVisible()
+
+
+def test_delete_widget_leaves_link_safe(qtbot):
+    first = pg.PlotWidget(toolbar=True, theme='system')
+    second = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(second)
+    curve = first.plot([0, 1], [2, 3])
+    first.setCursorSnapCurve(curve)
+    first._toolActions['measure'].trigger()
+    second.setXLink(first)
+    source = first.getViewBox()
+    first.deleteLater()
+    qtbot.waitUntil(lambda: not pg.Qt.isQObjectAlive(first))
+    assert second.getViewBox().linkedView(0) is None
+    assert not pg.Qt.isQObjectAlive(source)

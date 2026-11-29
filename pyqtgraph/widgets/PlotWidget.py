@@ -61,6 +61,28 @@ class _ToolbarIcon(QtGui.QIconEngine):
         return pixmap
 
 
+class _CrosshairReadout(QtWidgets.QWidgetAction):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._text = ''
+        self._lastText = ''
+
+    def createWidget(self, parent):
+        overflow = isinstance(parent, QtWidgets.QMenu)
+        label = QtWidgets.QLabel(self._lastText if overflow else self._text, parent)
+        label.setContentsMargins(6, 0, 6, 0)
+        label.setAccessibleName(self.tr('Last crosshair coordinates' if overflow else 'Crosshair coordinates'))
+        return label
+
+    def setText(self, text, *, reset=False):
+        if text != self._text or reset:
+            self._text = text
+            if text or reset:
+                self._lastText = text
+            for label in self.createdWidgets():
+                label.setText(self._lastText if isinstance(label.parentWidget(), QtWidgets.QMenu) else text)
+
+
 class PlotWidget(GraphicsView):
     """
     :class:`GraphicsView <pyqtgraph.GraphicsView>` widget with a single
@@ -250,9 +272,9 @@ class PlotWidget(GraphicsView):
         separator = toolbar.addSeparator()
         separator.setVisible('export' in tools and bool(tools & {'fit', 'crosshair', 'measure', 'region', 'results', 'curves'}))
         self._addTool('export', self.tr('Export...'), self._exportPlot)
-        self._crosshairReadout = QtWidgets.QLabel()
-        self._crosshairReadout.setContentsMargins(6, 0, 6, 0)
-        toolbar.addWidget(self._crosshairReadout).setVisible('crosshair' in tools)
+        self._crosshairReadout = _CrosshairReadout(toolbar)
+        toolbar.addAction(self._crosshairReadout)
+        self._crosshairReadout.setVisible('crosshair' in tools)
         spacer = QtWidgets.QWidget(toolbar)
         spacer.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
@@ -435,8 +457,21 @@ class PlotWidget(GraphicsView):
             for icon, action in self._toolActions.items():
                 action.setIcon(QtGui.QIcon(_ToolbarIcon(icon, color, disabled)))
         self._syncThemeButtons()
-        self.setViewportMargins(0, 36, 0, 0)
+        self._updateToolbarHeight()
         self._placeToolbar()
+
+    def _updateToolbarHeight(self):
+        height = max(36, self._plotToolbar.sizeHint().height())
+        if self.viewportMargins().top() != height:
+            self.setViewportMargins(0, height, 0, 0)
+
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        if self._plotToolbar is not None and not self.closed and ev.type() in (
+            QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange,
+        ):
+            self._updateToolbarHeight()
+            self._placeToolbar()
 
     @QtCore.Slot(bool)
     def _showResults(self, enabled):
@@ -595,6 +630,7 @@ class PlotWidget(GraphicsView):
             self._styleCursorLines()
         else:
             self._hideCrosshair()
+            self._crosshairReadout.setText('', reset=True)
             for line in self._crosshairLines:
                 view.removeItem(line)
             self._crosshairLines = ()
@@ -604,7 +640,7 @@ class PlotWidget(GraphicsView):
         self._crosshairInside = False
         for line in self._crosshairLines:
             line.hide()
-        self._crosshairReadout.clear()
+        self._crosshairReadout.setText('')
 
     def _updateCrosshair(self):
         view = self.plotItem.getViewBox()
@@ -654,6 +690,26 @@ class PlotWidget(GraphicsView):
             self._plotToolbar.setGeometry(viewport.x(), viewport.y() - height, viewport.width(), height)
             if self._plotResults is not None:
                 self._plotResults.place()
+
+    def _renderMeasurementResults(self, painter, target, source):
+        results = self._plotResults
+        if not results.isVisible():
+            return
+        transform, invertible = self.viewportTransform().inverted()
+        if not invertible:
+            return
+        scale = min(target.width() / source.width(), target.height() / source.height())
+        offset = results.pos() - self.viewport().pos()
+        painter.save()
+        try:
+            painter.setClipRect(target)
+            painter.translate(target.x(), target.y())
+            painter.scale(scale, scale)
+            painter.translate(-source.x(), -source.y())
+            painter.setTransform(transform, True)
+            results.render(painter, offset)
+        finally:
+            painter.restore()
     
     def close(self):
         if self.plotItem is None:
@@ -671,12 +727,22 @@ class PlotWidget(GraphicsView):
         if self._plotToolbar is not None:
             self._measurementTimer.stop()
             self.plotItem._sigMeasurementCurvesChanged.disconnect(self._curveListChanged)
-            self.plotItem.getViewBox().geometryChanged.disconnect(self._plotResults.place)
+            view = self.plotItem.getViewBox()
+            view.geometryChanged.disconnect(self._plotResults.place)
+            for axis in (view.XAxis, view.YAxis):
+                if view.linkedView(axis) is not None:
+                    view.linkView(axis, None)
+                for other in tuple(view.AllViews):
+                    if other.linkedView(axis) is view:
+                        other.linkView(axis, None)
+            if view in view.AllViews:
+                view.unregister()
             for toggle in self._measurementModeControls():
                 toggle.toggled.disconnect(self._queueMeasurements)
             self._snapCurve = None
             self._plotResults.curves = None
             self._cursorSamples.clear()
+            self.plotItem.sigRangeChanged.disconnect(self.viewRangeChanged)
         self.plotItem.close()
         self.plotItem = None
         #self.scene().clear()

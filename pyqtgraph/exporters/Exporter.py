@@ -89,13 +89,13 @@ class Exporter(abc.ABC):
     def getSourceRect(self):
         if isinstance(self.item, GraphicsScene):
             w = self.item.getViewWidget()
-            return w.viewportTransform().inverted()[0].mapRect(w.rect())
+            return w.viewportTransform().inverted()[0].mapRect(w.viewport().rect())
         else:
             return self.item.sceneBoundingRect()
         
     def getTargetRect(self):        
         if isinstance(self.item, GraphicsScene):
-            return self.item.getViewWidget().rect()
+            return self.item.getViewWidget().viewport().rect()
         else:
             return self.item.mapRectToDevice(self.item.boundingRect())
         

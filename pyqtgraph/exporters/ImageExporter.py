@@ -16,7 +16,8 @@ class ImageExporter(Exporter):
             scene = item.scene()
         else:
             scene = item
-        bgbrush = scene.views()[0].backgroundBrush()
+        view = scene.views()[0]
+        bgbrush = view.backgroundBrush()
         bg = bgbrush.color()
         if bgbrush.style() == QtCore.Qt.BrushStyle.NoBrush:
             bg.setAlpha(0)
@@ -57,6 +58,17 @@ class ImageExporter(Exporter):
         ])
         self.params.param('width').sigValueChanged.connect(self.widthChanged)
         self.params.param('height').sigValueChanged.connect(self.heightChanged)
+        self._canIncludeMeasurementResults = (
+            getattr(view, '_plotResults', None) is not None
+            and (item is scene or item is view.getPlotItem())
+        )
+        if self._canIncludeMeasurementResults:
+            self.params.addChild({
+                'name': 'includeMeasurementResults',
+                'title': translate("Exporter", 'Include measurement results'),
+                'type': 'bool',
+                'value': False,
+            })
         
     def widthChanged(self):
         sr = self.getSourceRect()
@@ -115,9 +127,11 @@ class ImageExporter(Exporter):
                 'resolutionScale': resolutionScale})
             painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, self.params['antialias'])
             self.getScene().render(painter, QtCore.QRectF(targetRect), QtCore.QRectF(sourceRect))
+            if self._canIncludeMeasurementResults and self.params['includeMeasurementResults']:
+                self.getScene().views()[0]._renderMeasurementResults(painter, targetRect, sourceRect)
         finally:
             self.setExportMode(False)
-        painter.end()
+            painter.end()
         
         if self.params['invertValue']:
             qimg.invertPixels()

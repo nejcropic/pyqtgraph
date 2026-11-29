@@ -32,7 +32,8 @@ precedence. For example, pass ``pen=pg.mkPen(width=2, color='c')`` to
 examples browser to try both themes and the inspection tools.
 
 Hover over an icon to see its command name. The toolbar controls can also
-be reached with Tab and activated with Space.
+be reached with Tab and activated with Space. The toolbar's overflow menu
+contains controls that do not fit and can show the last crosshair reading.
 
 **Fit to data** fits the visible plot items once using
 :meth:`ViewBox.autoRange <pyqtgraph.ViewBox.autoRange>`.
@@ -85,7 +86,11 @@ Region statistics refresh when the overlay opens, a region drag finishes,
 or the measured data or selection changes while the readout is open.
 
 **Export...** opens the export dialog with the current plot selected.
-Choose a format and use the dialog's export or copy controls.
+Image and SVG exports include visible plot graphics, including cursor lines
+and the region, and exclude the toolbar. In the image exporter, enable
+**Include measurement results** to include the visible floating readout in
+the image or clipboard copy. SVG exports omit the floating readout. CSV and
+other data exporters use their usual plot data.
 
 .. autoclass:: pyqtgraph.PlotWidget
     :members:

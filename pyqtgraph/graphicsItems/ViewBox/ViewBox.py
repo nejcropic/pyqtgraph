@@ -1086,7 +1086,8 @@ class ViewBox(GraphicsWidget):
         if v is None or isinstance(v, str):
             return None
         else:
-            return v()  ## dereference weakref pointer. If the reference is dead, this returns None
+            view = v()
+            return view if view is not None and isQObjectAlive(view) else None
 
     def linkedViewChanged(self, view, axis):
         if self.linksBlocked or view is None:
