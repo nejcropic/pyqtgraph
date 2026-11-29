@@ -5,6 +5,7 @@ import numpy as np
 
 from ..graphicsItems.LinearRegionItem import LinearRegionItem
 from ..graphicsItems.PlotDataItem import PlotDataItem
+from ..graphicsItems.StreamingPlotDataItem import StreamingPlotDataItem
 from ..Qt import QtCore, QtGui, QtWidgets
 from .. import functions as fn
 
@@ -249,26 +250,30 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         return '\n\n'.join(sections)
 
     def _curveStats(self, curve, lower, upper):
-        x, y = curve.getOriginalDataset()
-        if x is None or math.isnan(lower) or math.isnan(upper):
+        if math.isnan(lower) or math.isnan(upper) or lower > upper:
             return self.tr('n = 0')
         log_x = curve.opts['logMode'][0]
         center = curve.opts['stepMode'] == 'center'
-        if not (log_x or center) and self._canSliceRegion(curve, x):
-            start = x.searchsorted(lower, side='left')
-            end = x.searchsorted(upper, side='right')
-            values = y[start:end]
-            finite = np.isfinite(values)
-            if not finite.all():
-                values = values[finite]
+        if isinstance(curve, StreamingPlotDataItem) and not log_x:
+            (_, values), _ = curve.buffer.snapshotWindow(lower, upper, padding=0)
         else:
-            if log_x:
-                with np.errstate(divide='ignore', invalid='ignore'):
-                    x = np.log10(x)
-            if center:
-                x = 0.5 * x[:-1] + 0.5 * x[1:]
-            selected = np.isfinite(x) & (lower <= x) & (x <= upper) & np.isfinite(y)
-            values = y[selected]
+            x, y = curve.getOriginalDataset()
+            if x is None:
+                return self.tr('n = 0')
+            if not (log_x or center) and self._canSliceRegion(curve, x):
+                start = x.searchsorted(lower, side='left')
+                end = x.searchsorted(upper, side='right')
+                values = y[start:end]
+            else:
+                if log_x:
+                    with np.errstate(divide='ignore', invalid='ignore'):
+                        x = np.log10(x)
+                if center:
+                    x = 0.5 * x[:-1] + 0.5 * x[1:]
+                values = y[np.isfinite(x) & (lower <= x) & (x <= upper)]
+        finite = np.isfinite(values)
+        if not finite.all():
+            values = values[finite]
         if not values.size:
             return self.tr('n = 0')
         values = values.astype(np.float64, copy=False)

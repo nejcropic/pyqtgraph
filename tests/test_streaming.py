@@ -178,3 +178,25 @@ def test_widget_scheduler_pause_restart_and_independence(qtbot):
     assert destroyed
     b.buffer.extend([3], [4])
     qtbot.waitUntil(lambda: b.displayedGeneration == 3)
+
+
+def test_region_statistics_read_only_requested_stream_interval(qtbot, monkeypatch):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    widget.disableAutoRange()
+    curve = pg.StreamingPlotDataItem(100, name='history')
+    widget.addItem(curve)
+    x = np.arange(80)
+    y = x.astype(float)
+    y[12] = np.nan
+    curve.buffer.extend(x, y)
+
+    def full_snapshot():
+        raise AssertionError('a finite linear interval can be selected inside the ring')
+
+    monkeypatch.setattr(curve, 'getOriginalDataset', full_snapshot)
+    stats = widget._plotResults._curveStats(curve, 10, 14)
+    assert 'n ' in stats and '= 4' in stats
+    assert '= 10' in stats and '= 14' in stats

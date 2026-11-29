@@ -322,6 +322,17 @@ def test_center_step_mask_breaks_between_intervals():
     assert path.elementAt(2).isMoveTo()
     assert path.elementAt(2).x == 1 and path.elementAt(2).y == 5
 
+
+def test_dynamic_range_limit_keeps_infinite_gap():
+    widget = pg.PlotWidget()
+    widget.disableAutoRange()
+    widget.setYRange(-1, 1, padding=0)
+    item = widget.plot(np.arange(5), [0., 1e8, np.inf, -1e8, 0.])
+    item.setDynamicRangeLimit(10)
+    assert np.isposinf(item.getData()[1][2])
+    assert item.curve.opts['connect'] == 'finite'
+    widget.close()
+
 def test_auto_downsampling_uses_finite_x_for_spacing():
     w = pg.PlotWidget()
     w.disableAutoRange()

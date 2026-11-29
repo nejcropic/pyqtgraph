@@ -1598,6 +1598,7 @@ class PlotDataItem(GraphicsObject):
                 # Reuse the scan for bounds without changing the display's flags.
                 self._datasetMapped.xAllFinite = True
             data_range = self._datasetMapped.dataRect()
+            yAllFinite = self._datasetMapped.yAllFinite
             if data_range is not None:
                 view_height = view_range.height()
                 limit = self.opts['dynamicRangeLimit']
@@ -1634,7 +1635,11 @@ class PlotDataItem(GraphicsObject):
                     self.opts['connect'], connect, xAllFinite or x_checked_finite, yAllFinite,
                 )
             if clip_limits is not None:
-                y = fn.clip_array(y, *clip_limits)
+                clipped = fn.clip_array(y, *clip_limits)
+                if not yAllFinite:
+                    infinite = np.isinf(y)
+                    clipped[infinite] = y[infinite]
+                y = clipped
                 self._drlLastClip = clip_limits
         self._datasetDisplay = PlotDataset(x, y, xAllFinite, yAllFinite, connect)
         self.setProperty('xViewRangeWasChanged', False)
