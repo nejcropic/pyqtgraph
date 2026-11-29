@@ -1449,6 +1449,9 @@ class PlotDataItem(GraphicsObject):
         dataset = self._dataset
         return (None, None) if dataset is None else (dataset.x, dataset.y)
 
+    def _clipDisplayInput(self):
+        return self.opts['clipToView']
+
     def _getDisplayDataset(self) -> PlotDataset | None:
         """
         Get data suitable for display as a :class:`PlotDataset`.
@@ -1561,7 +1564,7 @@ class PlotDataItem(GraphicsObject):
             # downsampling is expensive; delay until after clipping.
 
         connect = self.opts['connect'] if isinstance(self.opts['connect'], np.ndarray) else None
-        if self.opts['clipToView']:
+        if self._clipDisplayInput():
             if view is None or view.autoRangeEnabled()[0]:
                 pass  # no ViewBox to clip to, or view will autoscale to data range.
             else:

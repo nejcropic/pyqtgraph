@@ -39,6 +39,7 @@ def test_invalid_batches_and_limits_are_atomic():
     for x, y in [
         ([5, 6], [7]), ([[5, 6]], [7, 8]), (5, [7]),
         ([5, 6], [7, 'bad']), ([5, 6], np.array([7, 8j])),
+        ([5, 6], np.array([7, np.complex128(8j)], dtype=object)),
         (['bad', 5, 6], [7, 8, 9]),
     ]:
         with pytest.raises((ValueError, TypeError)):
@@ -133,6 +134,21 @@ def test_streaming_window_search_across_wrap_and_validation():
         with pytest.raises(ValueError, match='ordered'):
             ring.extend(invalid, invalid)
     assert ring.state() == state
+
+
+def test_streaming_view_keeps_duplicate_samples_at_right_edge(qtbot):
+    import pyqtgraph as pg
+
+    plot = pg.PlotWidget()
+    qtbot.addWidget(plot)
+    plot.disableAutoRange()
+    plot.setXRange(0, 1, padding=0)
+    curve = pg.StreamingPlotDataItem(12)
+    plot.addItem(curve)
+    curve.setClipToView(True)
+    curve.buffer.extend([0, 1, 1, 1, 2], [0, 1, 2, 3, 4])
+    curve.refresh()
+    np.testing.assert_array_equal(curve.getData()[1], [0, 1, 2, 3, 4])
 
 
 def test_widget_scheduler_pause_restart_and_independence(qtbot):

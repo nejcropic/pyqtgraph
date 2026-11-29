@@ -57,7 +57,9 @@ class StreamingBuffer:
         x, y = np.asarray(x), np.asarray(y)
         if x.ndim != 1 or y.ndim != 1 or x.shape != y.shape:
             raise ValueError('x and y must be one-dimensional and have the same length')
-        if np.iscomplexobj(x) or np.iscomplexobj(y):
+        if any(np.iscomplexobj(axis) or (
+            axis.dtype.kind == 'O' and any(isinstance(value, (complex, np.complexfloating)) for value in axis)
+        ) for axis in (x, y)):
             raise TypeError('x and y must be real')
         x, y = x.astype(np.float64, copy=False), y.astype(np.float64, copy=False)
         count = len(x)

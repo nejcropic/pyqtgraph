@@ -104,8 +104,13 @@ class StreamingPlotDataItem(PlotDataItem):
                 or self.opts['logMode'][0] or self._fullMapping() or self.opts['connect'] == 'pairs'):
             return None
         rect = view.viewRect()
+        ds = self.opts['downsample']
+        padding = max(1, ds) if isinstance(ds, int) else 1
         target = view.width() * self.opts['autoDownsampleFactor'] if self.opts['autoDownsample'] else 0
-        return rect.left(), rect.right(), max(1, self.opts['downsample'] or 1), target
+        return rect.left(), rect.right(), padding, target
+
+    def _clipDisplayInput(self):
+        return self._windowKey is None and super()._clipDisplayInput()
 
     def _prepareStream(self, *, refresh=False):
         key = self._window()
