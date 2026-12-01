@@ -1,11 +1,12 @@
 # numpy based on python version and SPEC-0 requirements
 
-numpy~=2.2.0; python_version == '3.12'
+numpy~=2.2.0; python_version <= '3.12'
 numpy~=2.3.0; python_version == '3.13'
 numpy; python_version == '3.14'
 
 # image testing
-scipy==1.18.1
+scipy==1.17.1; python_version == '3.11'
+scipy==1.18.1; python_version >= '3.12'
 
 # optional high performance paths
 numba==0.67.0; python_version == '3.12'

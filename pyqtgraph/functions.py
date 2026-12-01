@@ -11,7 +11,7 @@ import sys
 import warnings
 from collections import OrderedDict
 from collections.abc import Sequence
-from typing import Any, Literal, TypedDict, Unpack, overload
+from typing import Any, Literal, TypeAlias, TypedDict, Unpack, overload
 
 import numpy as np
 
@@ -83,7 +83,7 @@ class HueKeywordArgs(TypedDict):
     sat: int
     alpha: int
 
-type color_like = (
+color_like: TypeAlias = (
     QtGui.QColor
     | Literal["r", "g", "b", "c", "m", "y", "k", "w", "d", "l", "s"]
     | str  # '#RGB', '#RGBA', '#RRGGBB', '#RRGGBBAA' or any SVG color name

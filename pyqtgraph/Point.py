@@ -6,13 +6,13 @@ Distributed under MIT/X11 license. See license.txt for more information.
 
 from collections.abc import Iterator, Sequence
 from math import atan2, degrees, hypot
-from typing import Any, overload
+from typing import Any, TypeAlias, overload
 
 import numpy as np
 
 from .Qt import QtCore
 
-type point_like = (
+point_like: TypeAlias = (
     QtCore.QPointF
     | QtCore.QPoint
     | QtCore.QSize

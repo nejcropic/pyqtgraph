@@ -5,13 +5,13 @@ Distributed under MIT/X11 license. See license.txt for more information.
 """
 from collections.abc import Iterator, Sequence
 from math import acos, degrees
-from typing import cast, overload
+from typing import TypeAlias, cast, overload
 
 import numpy as np
 
 from .Qt import QtCore, QtGui
 
-type vector_like = (
+vector_like: TypeAlias = (
     QtGui.QVector3D
     | QtCore.QPointF
     | QtCore.QPoint

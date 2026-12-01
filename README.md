@@ -33,7 +33,7 @@ This project supports:
 
 Currently this means:
 
-* Python 3.12+
+* Python 3.11+
 * Qt 5.15 or 6.8+
 * [PyQt5](https://www.riverbankcomputing.com/software/pyqt/), or
   [PyQt6](https://www.riverbankcomputing.com/software/pyqt/), or

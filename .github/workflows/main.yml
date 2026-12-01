@@ -167,8 +167,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         qt-lib: [pyqt, pyside]
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
+          - python-version: "3.11"
+            qt-lib: "pyqt"
+            qt-version: "PyQt6"
+          - python-version: "3.11"
+            qt-lib: "pyside"
+            qt-version: "PySide6-Essentials"
           - python-version: "3.12"
             qt-lib: "pyqt"
             qt-version: "PyQt5~=5.15.0"

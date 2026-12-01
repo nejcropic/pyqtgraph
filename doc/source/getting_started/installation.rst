@@ -3,7 +3,7 @@ Installation
 
 PyQtGraph depends on:
 
-* Python 3.12+
+* Python 3.11+
 * A Qt library such as PyQt5, PyQt6 or PySide6
 * numpy
 

@@ -5,7 +5,7 @@ dynamic = ["version"]
 description = 'Scientific Graphics and GUI Library for Python'
 license = "MIT"
 license-files = ["LICENSE.txt"]
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 dependencies = ["numpy>=2.2.0", "colorama"]
 classifiers = [
   "Environment :: Other Environment",
@@ -13,6 +13,7 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
@@ -82,7 +83,7 @@ xvfb_height = 1080
 
 [tool.black]
 line-length = 88
-target-version = ['py312']
+target-version = ['py311']
 include = '\.pyi?$'
 exclude = '''
 (
@@ -131,7 +132,7 @@ exclude_also = [
 profile = "black"
 honor_noqa = true
 color_output = true
-py_version = 312
+py_version = 311
 src_paths = ["pyqtgraph", "tests"]
 skip_glob = ["**/*Template*.py"]
 skip_gitignore = true
@@ -142,7 +143,7 @@ all = true
 exclude = '(Template|__init__.py)'
 
 [tool.pyright]
-pythonVersion = "3.12"
+pythonVersion = "3.11"
 include = ["pyqtgraph"]
 # Fully annotated files: checked in strict mode, and by the "run-pyright" CI job.
 # Add a file here once its annotations are complete.
