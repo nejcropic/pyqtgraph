@@ -105,6 +105,7 @@ def test_streaming_curve_manual_refresh_and_pan(qtbot, tmp_path):
     np.testing.assert_array_equal(y, -x)
     np.testing.assert_array_equal(curve.getOriginalDataset()[0], np.arange(200))
     assert curve.dataBounds(0) == (0, 199)
+    assert plot._samplesFor(curve).nearest(2.1) == (2, -2)
     path = tmp_path / 'history.csv'
     CSVExporter(plot.getPlotItem()).export(str(path))
     np.testing.assert_array_equal(
