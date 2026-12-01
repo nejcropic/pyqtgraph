@@ -152,6 +152,90 @@ def test_streaming_view_keeps_duplicate_samples_at_right_edge(qtbot):
     np.testing.assert_array_equal(curve.getData()[1], [0, 1, 2, 3, 4])
 
 
+def test_streaming_log_x_clips_to_positive_samples(qtbot):
+    import pyqtgraph as pg
+
+    plot = pg.PlotWidget()
+    qtbot.addWidget(plot)
+    plot.disableAutoRange()
+    plot.setLogMode(x=True)
+    plot.setXRange(0, 2, padding=0)
+    curve = pg.StreamingPlotDataItem(20)
+    plot.addItem(curve)
+    curve.setClipToView(True)
+    raw_x = np.r_[np.arange(-9, 1), [1, 10, 100, 100, 1000, 10000]]
+    curve.buffer.extend(raw_x, np.arange(len(raw_x)))
+    assert curve.refresh()
+    np.testing.assert_array_equal(curve.getData(), [[0, 1, 2, 2, 3], [10, 11, 12, 13, 14]])
+    plot.setXRange(3, 4, padding=0)
+    np.testing.assert_array_equal(curve.getData(), [[2, 3, 4], [13, 14, 15]])
+    curve.setSubtractMeanMode(True)
+    plot.setXRange(0, 2, padding=0)
+    np.testing.assert_array_equal(curve.getData()[0], [0, 1, 2, 2, 3])
+    np.testing.assert_array_equal(curve.getOriginalDataset()[0], raw_x)
+
+
+@pytest.mark.parametrize('clip', [False, True])
+def test_streaming_manual_refresh_in_graphics_view(qtbot, clip):
+    import pyqtgraph as pg
+
+    view = pg.GraphicsView()
+    qtbot.addWidget(view)
+    curve = pg.StreamingPlotDataItem(3, clipToView=clip)
+    view.addItem(curve)
+    curve.buffer.extend([1, 2], [4, 5])
+    assert curve.refresh()
+    np.testing.assert_array_equal(curve.getData(), [[1, 2], [4, 5]])
+
+
+@pytest.mark.parametrize(('option', 'values'), [
+    ('symbol', ['o', 't']), ('symbolSize', np.array([4, 8])),
+    ('symbolPen', ['r', 'g']), ('symbolBrush', ['r', 'g']), ('data', [1, 2]),
+])
+def test_streaming_rejects_per_sample_symbol_options(qtbot, option, values):
+    import pyqtgraph as pg
+
+    with pytest.raises(ValueError, match=option):
+        pg.StreamingPlotDataItem(3, **{option: values})
+
+
+def test_streaming_symbol_style_stays_valid_after_append(qtbot):
+    import pyqtgraph as pg
+
+    curve = pg.StreamingPlotDataItem(3, symbol='o', symbolSize=4)
+    curve.buffer.extend([1, 2], [4, 5])
+    assert curve.refresh()
+    with pytest.raises(ValueError, match='symbolSize'):
+        curve.setSymbolSize([4, 8])
+    with pytest.raises(ValueError, match='symbol'):
+        curve.setSymbol(['o', 't'])
+    curve.buffer.extend([3], [6])
+    assert curve.refresh()
+    assert len(curve.scatter.points()) == 3
+
+
+def test_streaming_retries_failed_refresh(qtbot, monkeypatch):
+    import pyqtgraph as pg
+
+    curve = pg.StreamingPlotDataItem(3, symbol='o')
+    curve.buffer.extend([1, 2], [4, 5])
+    assert curve.refresh()
+    curve.buffer.extend([3], [6])
+
+    def fail_update(**kwargs):
+        raise RuntimeError('test display update failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(curve.scatter, 'setData', fail_update)
+        with pytest.raises(RuntimeError, match='test display update failure'):
+            curve.refresh()
+    assert curve.displayedGeneration == 1
+    np.testing.assert_array_equal(curve.getData(), [[1, 2], [4, 5]])
+    assert curve.refresh()
+    assert curve.displayedGeneration == 2
+    assert len(curve.scatter.points()) == 3
+
+
 def test_widget_scheduler_pause_restart_and_independence(qtbot):
     import pyqtgraph as pg
     from pyqtgraph.Qt import QtCore

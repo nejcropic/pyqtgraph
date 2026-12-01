@@ -1,5 +1,7 @@
 """Viewport-aware plotting of a bounded acquisition history."""
 
+from bisect import bisect_left, bisect_right
+
 import numpy as np
 
 from .PlotDataItem import PlotDataItem, PlotDataset
@@ -18,9 +20,9 @@ class StreamingPlotDataItem(PlotDataItem):
     returns the latest full retained snapshot, while `getData()` returns
     display coordinates from `displayedGeneration`.
 
-    Styling options are passed to PlotDataItem. Center steps and per-sample
-    connection masks require a different input representation from paired
-    streaming samples.
+    Symbols use a single style for the whole item. Center steps, per-sample
+    styling, and per-sample connection masks require a different input
+    representation from paired streaming samples.
     """
 
     def __init__(self, capacity, **style):
@@ -28,6 +30,8 @@ class StreamingPlotDataItem(PlotDataItem):
             raise TypeError('append samples through buffer.extend()')
         if style.get('stepMode') == 'center' or isinstance(style.get('connect'), np.ndarray):
             raise ValueError('streaming requires paired samples and a named connection mode')
+        for option in ('symbol', 'symbolSize', 'symbolPen', 'symbolBrush', 'data'):
+            self._validateSymbolOption(option, style.get(option))
         self._streamBuffer = StreamingBuffer(capacity, ordered=True)
         self._displayedGeneration = None
         self._windowKey = None
@@ -57,6 +61,19 @@ class StreamingPlotDataItem(PlotDataItem):
         if self._streamInitialized:
             raise TypeError('append samples through buffer.extend() and call refresh()')
         super().setData(*args, **kwargs)
+
+    @staticmethod
+    def _validateSymbolOption(option, value):
+        if isinstance(value, (list, np.ndarray)):
+            raise ValueError(f'{option} must be a single value for streaming samples')
+
+    def setSymbol(self, symbol):
+        self._validateSymbolOption('symbol', symbol)
+        super().setSymbol(symbol)
+
+    def setSymbolSize(self, size):
+        self._validateSymbolOption('symbolSize', size)
+        super().setSymbolSize(size)
 
     def clear(self):
         """Clear display until the next refresh. The buffer keeps its history."""
@@ -100,7 +117,7 @@ class StreamingPlotDataItem(PlotDataItem):
 
     def _window(self):
         view = self.getViewBox()
-        if (view is None or view.autoRangeEnabled()[0] or not self.opts['clipToView']
+        if (not self.opts['clipToView'] or not hasattr(view, 'autoRangeEnabled') or view.autoRangeEnabled()[0]
                 or self.opts['logMode'][0] or self._fullMapping() or self.opts['connect'] == 'pairs'):
             return None
         rect = view.viewRect()
@@ -110,9 +127,20 @@ class StreamingPlotDataItem(PlotDataItem):
         return rect.left(), rect.right(), padding, target
 
     def _clipDisplayInput(self):
-        return self._windowKey is None and super()._clipDisplayInput()
+        return (self._windowKey is None and super()._clipDisplayInput()
+                and hasattr(self.getViewBox(), 'autoRangeEnabled'))
 
-    def _prepareStream(self, *, refresh=False):
+    def _clipDisplayRange(self, x, left, right, sample_count, padding):
+        if not self.opts['logMode'][0] or self.opts['fftMode'] or self.opts['phasemapMode']:
+            return super()._clipDisplayRange(x, left, right, sample_count, padding)
+        # Log mapping turns the nonpositive prefix of the ordered X array into NaNs.
+        first = bisect_right(self._dataset.x, 0, hi=sample_count)
+        return (
+            max(first, bisect_left(x, left, lo=first, hi=sample_count) - padding),
+            bisect_right(x, right, lo=first, hi=sample_count) + padding,
+        )
+
+    def _updateStream(self, styleUpdate, *, refresh=False):
         key = self._window()
         if self._displayedGeneration is not None and key == self._windowKey:
             if not refresh or self.buffer.state().generation == self._displayedGeneration:
@@ -121,28 +149,32 @@ class StreamingPlotDataItem(PlotDataItem):
             (x, y), state = self.buffer.snapshotWithState()
         else:
             (x, y), state = self.buffer._snapshotWindow(*key)
+        previous = (self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay)
         self._windowKey = key
-        self._displayedGeneration = state.generation
         self._dataset = PlotDataset(x, y, xAllFinite=True) if x.size else None
         self._datasetMapped = self._datasetDisplay = None
+        try:
+            super().updateItems(styleUpdate)
+        except Exception:
+            self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay = previous
+            raise
+        self._displayedGeneration = state.generation
         return True
 
     def refresh(self):
         """Refresh from retained data on the GUI thread. Return whether it updated."""
         if QtCore.QThread.currentThread() != self.thread():
             raise RuntimeError('refresh must be called on the GUI thread')
-        if not self._prepareStream(refresh=True):
+        if not self._updateStream(styleUpdate=False, refresh=True):
             return False
-        super().updateItems(styleUpdate=False)
         self.informViewBoundsChanged()
         self.sigPlotChanged.emit(self)
         return True
 
     def updateItems(self, styleUpdate=True):
         previous = self._displayedGeneration
-        if previous is not None:
-            self._prepareStream()
-        super().updateItems(styleUpdate)
+        if previous is None or not self._updateStream(styleUpdate):
+            super().updateItems(styleUpdate)
         if self._displayedGeneration != previous:
             self.informViewBoundsChanged()
             self.sigPlotChanged.emit(self)

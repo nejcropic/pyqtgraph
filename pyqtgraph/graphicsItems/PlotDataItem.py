@@ -1452,6 +1452,12 @@ class PlotDataItem(GraphicsObject):
     def _clipDisplayInput(self):
         return self.opts['clipToView']
 
+    def _clipDisplayRange(self, x, left, right, sample_count, padding):
+        return (
+            bisect.bisect_left(x, left, hi=sample_count) - padding,
+            bisect.bisect_left(x, right, hi=sample_count) + padding,
+        )
+
     def _getDisplayDataset(self) -> PlotDataset | None:
         """
         Get data suitable for display as a :class:`PlotDataset`.
@@ -1581,9 +1587,10 @@ class PlotDataItem(GraphicsObject):
                     # Center steps have one terminal x edge with no y sample.
                     extra_edge = int(self.opts['stepMode'] == 'center')
                     sample_count = len(x) - extra_edge
-                    x0 = bisect.bisect_left(x, view_range.left(), hi=sample_count) - ds
+                    x0, x1 = self._clipDisplayRange(
+                        x, view_range.left(), view_range.right(), sample_count, ds
+                    )
                     x0 = fn.clip_scalar(x0, 0, sample_count)
-                    x1 = bisect.bisect_left(x, view_range.right(), hi=sample_count) + ds
                     x1 = fn.clip_scalar(x1, x0, sample_count)
                     if self.opts['stepMode'] is None and isinstance(self.opts['connect'], str) and self.opts['connect'] == 'pairs':
                         x0 -= x0 % 2
