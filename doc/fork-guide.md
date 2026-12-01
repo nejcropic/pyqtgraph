@@ -32,7 +32,7 @@ uv pip install -e . PyQt6
 .\.venv\Scripts\python.exe -m pyqtgraph.examples
 ```
 
-Choose **Modern Plot** for the toolbar and themes, **Live 50 kHz Sine** for a moving signal, or **Parameter Tree** to see two themed views of the same parameters. In the `pyqtgraph-upg` workspace, option **3** of `zazeni-primere.bat` launches **Live 50 kHz Sine**. That demo draws the latest eight cycles of a simulated 1 MS/s signal and refreshes the plot about 30 times per second.
+Choose **Modern Plot** for the toolbar and themes, **Live 50 kHz Sine** for a moving signal, or **Parameter Tree** to see two themed views of the same parameters. In the `pyqtgraph-upg` workspace, option **3** of `zazeni-primere.bat` launches **Live 50 kHz Sine**. Its **Sample rate** label measures **1 MS/s** from the original simulated timestamps. Hover over the label to see the range of recent sample intervals.
 
 ## Inspect a signal
 
@@ -82,6 +82,8 @@ pg.exec()
 The example seeds the buffer with two seconds of data. For live acquisition, give the producer only `buffer` and call `buffer.extend(x_batch, y_batch)` as batches arrive. Keep both arrays stable until `extend()` returns. Batches must contain equally sized, one-dimensional real arrays, and X must be finite and nondecreasing across batches. Older samples expire as the buffer fills.
 
 Create the plot, control its timers, and update the viewport on the Qt GUI thread. Set the X range when you want the view to follow incoming data. Call `curve.refresh()` on that thread for a manual update. Use `pauseStreaming()` and `resumeStreaming()` to suspend and resume the timer, or `stopStreaming()` and `startStreaming()` to stop and restart it. Acquisition can continue while the timer is paused or stopped.
+
+To measure sample timing, add `sample_rate` to a custom toolbar and call `plot.setSampleRateSource(curve, secondsPerUnit=1)` on the GUI thread for X timestamps in seconds. The label shows the live rate from the median interval and the tooltip shows the interval range. To measure throughput when timestamps are unavailable, pass `curve.buffer` in place of `curve` and omit `secondsPerUnit`. In that mode, **Incoming** counts received samples per second, including samples that have already expired from the buffer.
 
 `curve.getOriginalDataset()` copies the retained X/Y history. `curve.getData()` returns the displayed, potentially reduced arrays. `buffer.state()` reports the generation and retained and expired sample counts. History uses 16 bytes per sample slot, plus display and snapshot memory. Fixed-X clipping can limit copies to the visible window and nearby samples. Log X, auto-ranging, and some transforms can require full-history copies. Streaming curves use uniform symbol styles and paired X/Y samples. See the [streaming API reference](source/api_reference/streaming.rst) for details.
 

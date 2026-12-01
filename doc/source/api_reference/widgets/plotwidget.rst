@@ -17,11 +17,12 @@ Use ``toolbar=True`` to show the optional toolbar. Start with either theme::
 Pass an iterable of action names to display a subset, in the standard toolbar
 order. The default names are ``fit``, ``pan_zoom``, ``crosshair``, ``measure``, ``region``,
 ``results``, ``export``, ``light`` and ``dark``. Add ``curves`` for the
-**Measurement curves** menu and ``system`` for a **System theme** button::
+**Measurement curves** menu, ``sample_rate`` for a sample rate readout,
+and ``system`` for a **System theme** button::
 
     widget = pg.PlotWidget(
         theme='system',
-        toolbar=('crosshair', 'measure', 'region', 'results', 'curves', 'system'),
+        toolbar=('crosshair', 'measure', 'region', 'results', 'curves', 'sample_rate', 'system'),
     )
 
 The sun, moon and system icons select themes on the same plot.
@@ -52,6 +53,26 @@ their coordinates while panning or zooming. Toggle the button off and on
 to place a fresh pair within the current view.
 
 **X statistics** adds a draggable X interval.
+
+**Sample rate** can measure the rate from original X timestamps. Enable
+``sample_rate`` in the toolbar and call
+``plot.setSampleRateSource(curve, secondsPerUnit=1)`` for timestamps in
+seconds. Use ``secondsPerUnit=0.001`` for milliseconds. The widget reports
+the reciprocal of the median interval and shows the shortest and longest
+intervals in the tooltip. It checks up to 1,025 recent timestamps about once
+per second. The timestamps must be finite and strictly increasing. Use actual
+device timestamps to measure timing variation. Generated timestamps describe
+the generated sample grid. ``plot.setSampleRate(rate)`` can show a configured
+rate when that is all the source supplies.
+
+For live throughput diagnostics, call ``plot.setSampleRateSource(curve.buffer)``
+for a streaming curve to show the **Incoming** rate in the same position.
+The widget reads the buffer's cumulative count about
+once a second and divides the change by elapsed time. It includes samples that
+have expired from the retained history. You can also pass a fast callable
+returning a cumulative integer count for a source outside ``StreamingBuffer``.
+The label shows an em dash while waiting for a measurement, and zero when the
+counter stops advancing. Pass ``None`` to clear the source and stop polling.
 
 **Measurement curves** selects the snap curve and the curves used for A/B
 sample readings and region statistics. These settings are also available via

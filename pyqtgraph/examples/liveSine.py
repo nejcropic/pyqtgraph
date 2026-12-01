@@ -17,7 +17,7 @@ app = pg.mkQApp('Live 50 kHz Sine')
 window = pg.PlotWidget(
     title='50 kHz sine wave', theme='light',
     toolbar=('fit', 'pan_zoom', 'crosshair', 'measure', 'region', 'results', 'curves',
-             'export', 'light', 'dark', 'system'),
+             'export', 'sample_rate', 'light', 'dark', 'system'),
     labels={'bottom': ('Time from latest sample', 's'), 'left': ('Amplitude', 'V')},
 )
 window.setWindowTitle('PyQtGraph · Live 50 kHz Sine')
@@ -44,6 +44,7 @@ def update():
 
 
 update()
+window.setSampleRateSource(sine_curve, secondsPerUnit=1)
 window.show()
 timer = QtCore.QTimer(window)
 timer.timeout.connect(update)

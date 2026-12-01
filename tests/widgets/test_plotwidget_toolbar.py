@@ -1,3 +1,5 @@
+from importlib import import_module
+
 import numpy as np
 import pytest
 
@@ -11,6 +13,64 @@ def test_plot_toolbar_is_opt_in(qtbot):
     qtbot.addWidget(widget)
 
     assert widget.findChild(QtWidgets.QToolBar) is None
+
+
+def test_incoming_sample_rate_counts_batches_and_stops_cleanly(qtbot, monkeypatch):
+    plot_widget = import_module('pyqtgraph.widgets.PlotWidget')
+    now = 10.0
+    monkeypatch.setattr(plot_widget, 'monotonic', lambda: now)
+    widget = pg.PlotWidget(toolbar=('sample_rate', 'light', 'dark'))
+    qtbot.addWidget(widget)
+    buffer = pg.StreamingPlotDataItem(2).buffer
+    widget.setSampleRateSource(buffer)
+    toolbar = widget.findChild(QtWidgets.QToolBar)
+    readout = next(action for action in toolbar.actions()
+                   if isinstance(action, QtWidgets.QWidgetAction) and action.text().startswith('Incoming'))
+    assert toolbar.actions().index(readout) < toolbar.actions().index(widget._toolActions['light'])
+
+    buffer.extend(np.arange(3000), np.arange(3000))
+    now += 1.5
+    widget._sampleRateTimer.timeout.emit()
+    assert readout.text() == 'Incoming: 2 kS/s'
+    now += 1.5
+    widget._sampleRateTimer.timeout.emit()
+    assert readout.text() == 'Incoming: 0 S/s'
+
+    widget.setSampleRateSource(lambda: 0)
+    assert readout.text() == 'Incoming: —'
+    widget.setSampleRate(1_000_000)
+    assert readout.text() == 'Sample rate: 1 MS/s'
+    assert not widget._sampleRateTimer.isActive()
+    widget.setSampleRateSource(buffer)
+    widget.close()
+    assert not widget._sampleRateTimer.isActive()
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+def test_sample_rate_uses_original_timestamps_and_updates_stability(qtbot, streaming):
+    widget = pg.PlotWidget(toolbar=('sample_rate',))
+    qtbot.addWidget(widget)
+    curve = pg.StreamingPlotDataItem(5) if streaming else pg.PlotDataItem()
+    widget.addItem(curve)
+    append = curve.buffer.extend if streaming else curve.setData
+    widget.setSampleRateSource(curve, secondsPerUnit=1e-6)
+    readout = widget._sampleRateReadout
+    assert readout.text() == 'Sample rate: —'
+
+    append([0, 50, 100, 150, 200], np.zeros(5))
+    widget._sampleRateTimer.timeout.emit()
+    assert readout.text() == 'Sample rate: 20 kS/s'
+    assert '50 µs – 50 µs' in readout.toolTip()
+
+    append([250, 300, 375, 400, 450], np.zeros(5))
+    widget._sampleRateTimer.timeout.emit()
+    assert readout.text() == 'Sample rate: 20 kS/s'
+    assert '25 µs – 75 µs' in readout.toolTip()
+
+    append([500, 500, 550, 600, 650], np.zeros(5))
+    widget._sampleRateTimer.timeout.emit()
+    assert readout.text() == 'Sample rate: —'
+    assert 'strictly increasing' in readout.toolTip()
 
 
 @pytest.mark.parametrize('theme', [None, 'light', 'dark'])

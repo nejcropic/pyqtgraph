@@ -5,6 +5,10 @@ Distributed under MIT/X11 license. See license.txt for more information.
 """
 
 import math
+from operator import index
+from time import monotonic
+
+import numpy as np
 
 from .. import functions as fn, getConfigOption
 from .._plotTheme import PLOT_THEMES, apply_plot_theme
@@ -13,6 +17,7 @@ from ..graphicsItems.PlotDataItem import PlotDataItem
 from ..graphicsItems.PlotItem import PlotItem
 from ..graphicsItems.StreamingPlotDataItem import StreamingPlotDataItem
 from ..Qt import QtCore, QtGui, QtSvg, QtWidgets
+from ..streaming import StreamingBuffer
 from .GraphicsView import GraphicsView
 from ._plotRegionStats import _CursorSamples, _PlotRegionStats, _curveCanMeasure
 
@@ -34,6 +39,7 @@ _TOOLBAR_ICON_PATHS = {
 }
 _DEFAULT_TOOLS = ('fit', 'pan_zoom', 'crosshair', 'measure', 'region', 'results', 'export', 'light', 'dark')
 _SECONDS_PER_UNIT = {'s': 1, 'ms': 1e-3, 'µs': 1e-6, 'us': 1e-6, 'ns': 1e-9}
+_SAMPLE_RATE_WINDOW = 1025
 
 
 class _ToolbarIcon(QtGui.QIconEngine):
@@ -85,6 +91,28 @@ class _CrosshairReadout(QtWidgets.QWidgetAction):
                 label.setText(self._lastText if isinstance(label.parentWidget(), QtWidgets.QMenu) else text)
 
 
+class _SampleRateReadout(QtWidgets.QWidgetAction):
+    def createWidget(self, parent):
+        label = QtWidgets.QLabel(self.text(), parent)
+        label.setContentsMargins(6, 0, 6, 0)
+        label.setToolTip(self.toolTip())
+        return label
+
+    def setRate(self, rate, *, incoming=False, tooltip=None):
+        value = fn.siFormat(rate, suffix='S/s') if rate is not None else '—'
+        template = self.tr('Incoming: {rate}') if incoming else self.tr('Sample rate: {rate}')
+        if tooltip is None:
+            tooltip = (self.tr('Samples received per second from the selected source') if incoming
+                       else self.tr('Configured sample rate'))
+        text = template.format(rate=value)
+        if self.text() != text or self.toolTip() != tooltip:
+            self.setText(text)
+            self.setToolTip(tooltip)
+            for label in self.createdWidgets():
+                label.setText(text)
+                label.setToolTip(tooltip)
+
+
 class PlotWidget(GraphicsView):
     """
     :class:`GraphicsView <pyqtgraph.GraphicsView>` widget with a single
@@ -130,7 +158,7 @@ class PlotWidget(GraphicsView):
         the widget creates it.
         """
         tools = frozenset(_DEFAULT_TOOLS if toolbar is True else (toolbar or ()))
-        unknown = tools - _TOOLBAR_ICON_PATHS.keys()
+        unknown = tools - _TOOLBAR_ICON_PATHS.keys() - {'sample_rate'}
         if unknown:
             raise ValueError(f'Unknown plot toolbar actions: {sorted(unknown)!r}')
         ## start by instantiating the plotItem attribute in order to avoid recursive 
@@ -138,6 +166,7 @@ class PlotWidget(GraphicsView):
         self.plotItem = None
         self._streamingTimer = None
         self._streamingPaused = False
+        self._sampleRateTimer = None
         self._plotToolbar = None
         self._crosshairLines = ()
         self._crosshairInside = False
@@ -292,6 +321,13 @@ class PlotWidget(GraphicsView):
         spacer = QtWidgets.QWidget(toolbar)
         spacer.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
+        if 'sample_rate' in tools:
+            self._sampleRateReadout = _SampleRateReadout(toolbar)
+            self._sampleRateReadout.setRate(None)
+            toolbar.addAction(self._sampleRateReadout)
+            self._sampleRateTimer = QtCore.QTimer(self)
+            self._sampleRateTimer.setInterval(1000)
+            self._sampleRateTimer.timeout.connect(self._updateSampleRate)
         separator = toolbar.addSeparator()
         separator.setVisible(bool(tools & {'light', 'dark', 'system'}) and bool(tools - {'light', 'dark', 'system'}))
         self._addTool('light', self.tr('Light theme'), lambda: self.setTheme('light'), toggle=True,
@@ -311,6 +347,101 @@ class PlotWidget(GraphicsView):
             toggle.toggled.connect(self._queueMeasurements)
         self._styleToolbar()
         toolbar.show()
+
+    def setSampleRate(self, rate):
+        """Show a configured sample rate in samples per second on the toolbar."""
+        if rate is not None and (not math.isfinite(rate) or rate <= 0):
+            raise ValueError('sample rate must be finite and positive')
+        self.setSampleRateSource(None)
+        self._sampleRateReadout.setRate(rate)
+
+    def setSampleRateSource(self, source, *, secondsPerUnit=None):
+        """Measure timestamp spacing or incoming throughput about once per second.
+
+        Pass a PlotDataItem with original X timestamps and specify the number
+        of seconds per X unit. Alternatively, pass a StreamingBuffer or a fast
+        cumulative-count callable to measure incoming throughput. Enable
+        ``'sample_rate'`` in the toolbar and call this on the GUI thread.
+        Pass ``None`` to clear the source.
+        """
+        if QtCore.QThread.currentThread() != self.thread():
+            raise RuntimeError('setSampleRateSource must be called on the GUI thread')
+        if self._sampleRateTimer is None or self.plotItem is None:
+            raise RuntimeError('an open plot with the sample_rate toolbar control is required')
+        timestamps = isinstance(source, PlotDataItem)
+        if timestamps:
+            if secondsPerUnit is None or not math.isfinite(secondsPerUnit) or secondsPerUnit <= 0:
+                raise ValueError('timestamp sources require a positive secondsPerUnit')
+        elif secondsPerUnit is not None:
+            raise ValueError('secondsPerUnit requires a plot data item with X timestamps')
+        elif source is not None and not isinstance(source, StreamingBuffer) and not callable(source):
+            raise TypeError('sample rate source must be a PlotDataItem, StreamingBuffer, callable or None')
+        self._sampleRateTimer.stop()
+        self._sampleRateSource = source
+        self._sampleRateSecondsPerUnit = secondsPerUnit
+        self._sampleRatePrevious = None
+        if source is not None:
+            self._updateSampleRate()
+            self._sampleRateTimer.start()
+        else:
+            self._sampleRateReadout.setRate(None)
+
+    @QtCore.Slot()
+    def _updateSampleRate(self):
+        source = self._sampleRateSource
+        if isinstance(source, PlotDataItem):
+            self._updateTimestampRate(source)
+            return
+        try:
+            if isinstance(source, StreamingBuffer):
+                state = source.state()
+                count = state.retained + state.expired
+            else:
+                count = index(source())
+        except Exception:
+            self._sampleRatePrevious = None
+            self._sampleRateReadout.setRate(None, incoming=True)
+            return
+        now = monotonic()
+        previous = self._sampleRatePrevious
+        self._sampleRatePrevious = (now, count)
+        rate = None
+        if previous is not None:
+            elapsed = now - previous[0]
+            received = count - previous[1]
+            if elapsed > 0 and received >= 0:
+                rate = received / elapsed
+        self._sampleRateReadout.setRate(rate, incoming=True)
+
+    def _updateTimestampRate(self, curve):
+        if isinstance(curve, StreamingPlotDataItem):
+            x, _ = curve.buffer.snapshot(limit=_SAMPLE_RATE_WINDOW)
+        else:
+            x, _ = curve.getOriginalDataset()
+            if x is not None:
+                x = x[-_SAMPLE_RATE_WINDOW:]
+        readout = self._sampleRateReadout
+        if x is None or len(x) < 2:
+            readout.setRate(None, tooltip=self.tr('At least two X timestamps are needed'))
+            return
+        if x.dtype.kind not in 'iuf' or not np.isfinite(x).all() or not (x[1:] > x[:-1]).all():
+            readout.setRate(None, tooltip=self.tr('X timestamps must be finite and strictly increasing'))
+            return
+        with np.errstate(over='ignore', under='ignore', invalid='ignore'):
+            timestamps = x.astype(float, copy=False) if x.dtype.kind == 'f' else x
+            intervals = np.diff(timestamps).astype(float, copy=False) * self._sampleRateSecondsPerUnit
+            typical = float(np.median(intervals))
+        shortest, longest = float(intervals.min()), float(intervals.max())
+        rate = 1 / typical if typical > 0 else 0
+        if shortest <= 0 or not math.isfinite(longest) or rate <= 0 or not math.isfinite(rate):
+            readout.setRate(None, tooltip=self.tr('X timestamp intervals are out of range'))
+            return
+        scale, prefix = fn.siScale(longest)
+        tooltip = self.tr('Sample intervals {first} – {last} ({count} recent intervals)').format(
+            first=f'{shortest * scale:.4g} {prefix}s', last=f'{longest * scale:.4g} {prefix}s',
+            count=len(intervals),
+        )
+        readout.setRate(rate, tooltip=tooltip)
 
     def _measurementModeControls(self):
         controls = self.plotItem.ctrl
@@ -862,6 +993,10 @@ class PlotWidget(GraphicsView):
 
     def closeEvent(self, event):
         self.stopStreaming()
+        if self._sampleRateTimer is not None:
+            self._sampleRateTimer.stop()
+            self._sampleRateSource = None
+            self._sampleRatePrevious = None
         super().closeEvent(event)
 
     def __getattr__(self, attr):  ## implicitly wrap methods from plotItem
