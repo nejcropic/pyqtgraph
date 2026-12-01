@@ -1,4 +1,5 @@
 from .parameterTypes import GroupParameterItem
+from .._plotTheme import PLOT_THEMES, apply_plot_theme
 from ..Qt import QtCore, QtWidgets, QtGui, mkQApp
 from ..widgets.TreeWidget import TreeWidget
 from .ParameterItem import ParameterItem
@@ -7,14 +8,16 @@ from .ParameterItem import ParameterItem
 class ParameterTree(TreeWidget):
     """Widget used to display or control data from a hierarchy of Parameters"""
     
-    def __init__(self, parent=None, showHeader=True):
+    def __init__(self, parent=None, showHeader=True, *, theme=None):
         """
         ============== ========================================================
         **Arguments:**
         parent         (QWidget) An optional parent widget
         showHeader     (bool) If True, then the QTreeView header is displayed.
+        theme          (str or None) Optional local light or dark theme.
         ============== ========================================================
         """
+        self._themeName = 'legacy'
         TreeWidget.__init__(self, parent)
         self.setVerticalScrollMode(self.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollMode(self.ScrollMode.ScrollPerPixel)
@@ -31,6 +34,27 @@ class ParameterTree(TreeWidget):
         self.setRootIsDecorated(False)
         self.setAlternatingRowColors(True)
         self._updatePalette(self.palette())
+        self.setTheme(theme)
+
+    def setTheme(self, theme):
+        """Use ``'light'``, ``'dark'``, or ``'legacy'`` for this tree.
+
+        ``None`` restores the native appearance. Items and editors stay in place.
+        """
+        name = 'legacy' if theme is None else theme
+        if name not in ('legacy', 'light', 'dark'):
+            raise ValueError(f'Unknown parameter tree theme {theme!r}')
+        if self._themeName == name:
+            return
+        self._themeName = name
+        colors = PLOT_THEMES.get(name)
+        apply_plot_theme(self, colors)
+        if colors is None:
+            del self._unthemedAppearance
+        else:
+            palette = self.palette()
+            palette.setColor(QtGui.QPalette.ColorRole.AlternateBase, QtGui.QColor(colors['hover']))
+            self.setPalette(palette)
 
     def setParameters(self, param, showTop=True):
         """
@@ -175,11 +199,16 @@ class ParameterTree(TreeWidget):
                     item.updateDepth(item.depth)
         elif event.type() == QtCore.QEvent.Type.ApplicationPaletteChange:
             app = mkQApp()
-            self._updatePalette(app.palette())
+            if self._themeName == 'legacy':
+                self._updatePalette(app.palette())
+            else:
+                _, stylesheet = self._unthemedAppearance
+                self._unthemedAppearance = app.palette(), stylesheet
         elif event.type() == QtCore.QEvent.Type.PaletteChange:
             # For Windows to effectively change all the rows we
             # need to catch QEvent.Type.PaletteChange event as well
-            self._updatePalette(self.palette())
+            if self._themeName == 'legacy':
+                self._updatePalette(self.palette())
         return super().event(event)
 
     @QtCore.Slot(QtWidgets.QTreeWidgetItem, int)

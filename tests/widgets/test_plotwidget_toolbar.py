@@ -22,7 +22,7 @@ def test_plot_toolbar_buttons_show_icons_with_tooltips(qtbot, theme):
     assert 32 <= widget.viewportMargins().top() <= 40
     actions = [action for action in toolbar.actions() if action.text()]
     for action, label in zip(actions, (
-        'Fit to data', 'Crosshair', 'Measure A/B', 'X statistics', 'Results',
+        'Fit to data', 'Rectangle zoom', 'Crosshair', 'Measure A/B', 'X statistics', 'Results',
         'Export...', 'Light theme', 'Dark theme',
     ), strict=True):
         button = toolbar.widgetForAction(action)
@@ -30,6 +30,27 @@ def test_plot_toolbar_buttons_show_icons_with_tooltips(qtbot, theme):
         assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
         assert button.toolTip() == label
         assert button.accessibleName() == label
+
+
+def test_toolbar_switches_viewbox_mouse_mode(qtbot):
+    widget = pg.PlotWidget(toolbar=('pan_zoom',), theme='dark')
+    qtbot.addWidget(widget)
+    widget.show()
+    view = widget.getViewBox()
+    view.setMouseMode(view.RectMode)
+    action = widget._toolActions['pan_zoom']
+    button = widget.findChild(QtWidgets.QToolBar).widgetForAction(action)
+    assert action.isChecked() and button.isChecked()
+
+    qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+    assert view.state['mouseMode'] == view.PanMode
+    qtbot.keyClick(button, QtCore.Qt.Key.Key_Space)
+    assert view.state['mouseMode'] == view.RectMode
+
+    view.menu.mouseModes[0].trigger()
+    assert not action.isChecked() and not button.isChecked()
+    widget.setTheme('light')
+    assert view.state['mouseMode'] == view.PanMode
 
 
 @pytest.mark.parametrize('use_factory', [False, True])
@@ -66,6 +87,21 @@ def test_fit_to_data(qtbot, use_factory):
     assert widget.viewRange() == [x_range, y_range]
 
 
+def test_fit_to_data_covers_full_range_with_clipping(qtbot):
+    widget = pg.PlotWidget(toolbar=('fit',))
+    qtbot.addWidget(widget)
+    x = np.arange(100_000, dtype=float)
+    curve = widget.plot(x, x)
+    curve.setClipToView(True)
+    widget.show()
+    widget.setRange(xRange=(10_000, 11_000), yRange=(10_000, 11_000), padding=0)
+    assert len(curve.getData()[0]) < x.size
+
+    widget._toolActions['fit'].trigger()
+    assert all(lo <= 0 and hi >= x[-1] for lo, hi in widget.viewRange())
+    assert curve.opts['clipToView'] and not any(widget.getViewBox().autoRangeEnabled())
+
+
 def test_crosshair_tracks_view_coordinates(qtbot):
     widget = pg.PlotWidget(toolbar=True)
     qtbot.addWidget(widget)
@@ -74,7 +110,8 @@ def test_crosshair_tracks_view_coordinates(qtbot):
     widget.show()
 
     toolbar = widget.findChild(QtWidgets.QToolBar)
-    fit, crosshair = [action for action in toolbar.actions() if action.text()][:2]
+    actions = {action.text(): action for action in toolbar.actions() if action.text()}
+    fit, crosshair = actions['Fit to data'], actions['Crosshair']
     readout = toolbar.findChildren(QtWidgets.QLabel)[0]
     assert crosshair.isCheckable() and not crosshair.isChecked()
 

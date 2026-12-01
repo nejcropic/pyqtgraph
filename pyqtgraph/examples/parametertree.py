@@ -290,10 +290,10 @@ p.param('Ctrl button actions', 'Extra context actions').sigContextMenu.connect(c
 
 
 ## Create two ParameterTree widgets, both accessing the same data
-t = ParameterTree()
+t = ParameterTree(theme='light')
 t.setParameters(p, showTop=False)
 t.setWindowTitle("pyqtgraph example: Parameter Tree")
-t2 = ParameterTree()
+t2 = ParameterTree(theme='dark')
 t2.setParameters(p, showTop=False)
 
 win = QtWidgets.QWidget()
@@ -301,7 +301,7 @@ layout = QtWidgets.QGridLayout()
 win.setLayout(layout)
 layout.addWidget(
     QtWidgets.QLabel(
-        "These are two views of the same data. They should always display the same values."
+        "The light and dark views share the same parameters."
     ),
     0,
     0,

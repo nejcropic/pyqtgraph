@@ -29,8 +29,9 @@ def apply_plot_theme(widget, theme):
 
     if theme is None:
         palette, stylesheet = widget._unthemedAppearance
-        widget.setPalette(palette)
+        # Removing the themed stylesheet can restore Qt's cached palette.
         widget.setStyleSheet(stylesheet)
+        widget.setPalette(palette)
         widget._appliedPlotTheme = None
         return
     if not hasattr(widget, '_unthemedAppearance'):

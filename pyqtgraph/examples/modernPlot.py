@@ -8,7 +8,7 @@ import pyqtgraph as pg
 def make_plot(theme='light'):
     plot = pg.PlotWidget(
         title='Signal inspection', theme=theme,
-        toolbar=('fit', 'crosshair', 'measure', 'region', 'results', 'curves',
+        toolbar=('fit', 'pan_zoom', 'crosshair', 'measure', 'region', 'results', 'curves',
                  'export', 'light', 'dark', 'system'),
         labels={'bottom': ('Time', 's'), 'left': ('Amplitude', 'V')},
     )

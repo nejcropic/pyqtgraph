@@ -21,6 +21,7 @@ __all__ = ['PlotWidget']
 
 _TOOLBAR_ICON_PATHS = {
     'fit': 'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m3 0 4-5 3 3 5-6',
+    'pan_zoom': 'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m4-9h10v10H7z',
     'crosshair': 'M12 3v6m0 6v6M3 12h6m6 0h6',
     'measure': 'M3 6v12m18-12v12M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3',
     'region': 'M5 4v16M19 4v16M5 4h14M5 20h14M9 9v6m3-8v10m3-8v6',
@@ -31,7 +32,7 @@ _TOOLBAR_ICON_PATHS = {
     'dark': 'M20.5 15A8.5 8.5 0 1 1 9 3.5 7 7 0 0 0 20.5 15Z',
     'system': 'M3 4h18v13H3zM8 21h8m-4-4v4',
 }
-_DEFAULT_TOOLS = ('fit', 'crosshair', 'measure', 'region', 'results', 'export', 'light', 'dark')
+_DEFAULT_TOOLS = ('fit', 'pan_zoom', 'crosshair', 'measure', 'region', 'results', 'export', 'light', 'dark')
 _SECONDS_PER_UNIT = {'s': 1, 'ms': 1e-3, 'µs': 1e-6, 'us': 1e-6, 'ns': 1e-9}
 
 
@@ -253,8 +254,17 @@ class PlotWidget(GraphicsView):
         toolbar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
         self._toolActions = {}
         self._addTool('fit', self.tr('Fit to data'), self._fitToData)
+        if 'pan_zoom' in tools:
+            view = self.plotItem.getViewBox()
+            self._addTool('pan_zoom', self.tr('Rectangle zoom'),
+                          lambda enabled: view.setMouseMode(view.RectMode if enabled else view.PanMode),
+                          toggle=True)
+            view.sigStateChanged.connect(self._syncPanZoomButton)
+            self._syncPanZoomButton(view)
         separator = toolbar.addSeparator()
-        separator.setVisible('fit' in tools and bool(tools & {'crosshair', 'measure', 'region', 'results', 'curves'}))
+        measurements = tools & {'crosshair', 'measure', 'region', 'results', 'curves'}
+        navigation = tools & {'fit', 'pan_zoom'}
+        separator.setVisible(bool(navigation and measurements))
         self._addTool('crosshair', self.tr('Crosshair'), self._setCrosshairEnabled, toggle=True)
         self._measurementAction = self._addTool(
             'measure', self.tr('Measure A/B'), self._setMeasurementEnabled, toggle=True)
@@ -274,7 +284,7 @@ class PlotWidget(GraphicsView):
             action.setMenu(self._curveMenu)
             toolbar.widgetForAction(action).setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         separator = toolbar.addSeparator()
-        separator.setVisible('export' in tools and bool(tools & {'fit', 'crosshair', 'measure', 'region', 'results', 'curves'}))
+        separator.setVisible('export' in tools and bool(navigation or measurements))
         self._addTool('export', self.tr('Export...'), self._exportPlot)
         self._crosshairReadout = _CrosshairReadout(toolbar)
         toolbar.addAction(self._crosshairReadout)
@@ -457,6 +467,12 @@ class PlotWidget(GraphicsView):
             if 'system' in self._toolActions:
                 self._toolActions['system'].setChecked(self._themeName == 'system')
 
+    @QtCore.Slot(object)
+    def _syncPanZoomButton(self, view):
+        action = self._toolActions['pan_zoom']
+        with QtCore.QSignalBlocker(action):
+            action.setChecked(view.state['mouseMode'] == view.RectMode)
+
     def _styleToolbar(self):
         toolbar = self._plotToolbar
         apply_plot_theme(toolbar, self._plotTheme)
@@ -517,7 +533,18 @@ class PlotWidget(GraphicsView):
 
     @QtCore.Slot()
     def _fitToData(self):
-        self.autoRange()
+        # Regular curves calculate bounds from their displayed data.
+        unclipped = []
+        try:
+            for item in self.plotItem.listDataItems():
+                if (isinstance(item, PlotDataItem) and not isinstance(item, StreamingPlotDataItem)
+                        and item.isVisible() and item.opts['clipToView']):
+                    unclipped.append(item)
+                    item.setClipToView(False)
+            self.autoRange()
+        finally:
+            for item in unclipped:
+                item.setClipToView(True)
 
     @QtCore.Slot()
     def _exportPlot(self):

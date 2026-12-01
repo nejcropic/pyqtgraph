@@ -18,6 +18,56 @@ from pyqtgraph.Qt import QtGui
 
 pg.mkQApp()
 
+
+def test_parameter_tree_theme_is_local_and_reversible(qtbot):
+    role = QtGui.QPalette.ColorRole
+    dark = ParameterTree(theme='dark')
+    legacy = ParameterTree()
+    qtbot.addWidget(dark)
+    qtbot.addWidget(legacy)
+    original_palette, original_stylesheet = legacy.palette(), legacy.styleSheet()
+    param = Parameter.create(name='Settings', type='group', children=[
+        {'name': 'Gain', 'type': 'int', 'value': 3},
+    ])
+    dark.setParameters(param)
+    parameter_item = dark.topLevelItem(0).child(0)
+    app = pg.mkQApp()
+    app_palette, dark_mode = app.palette(), app.property('darkMode')
+
+    assert dark.palette().color(role.Base).name() == '#1c2533'
+    dark.setTheme('light')
+    assert dark.palette().color(role.Base).name() == '#ffffff'
+    assert dark.palette().color(role.AlternateBase) != dark.palette().color(role.Base)
+    assert dark.topLevelItem(0).child(0) is parameter_item
+    assert param['Gain'] == 3
+    assert app.palette() == app_palette and app.property('darkMode') == dark_mode
+    assert legacy.palette() == original_palette
+
+    dark.setTheme(None)
+    assert dark.palette() == original_palette
+    assert dark.styleSheet() == original_stylesheet
+    with pytest.raises(ValueError, match='Unknown parameter tree theme'):
+        dark.setTheme('invalid')
+
+
+def test_parameter_tree_restores_current_application_palette(qtbot, qapp):
+    role = QtGui.QPalette.ColorRole.Base
+    original = qapp.palette()
+    custom = QtGui.QPalette(original)
+    custom.setColor(role, QtGui.QColor('#decafe'))
+    tree = ParameterTree(theme='dark')
+    qtbot.addWidget(tree)
+    tree.show()
+    try:
+        qapp.setPalette(custom)
+        qapp.processEvents()
+        assert tree.palette().color(role).name() == '#1c2533'
+        tree.setTheme('legacy')
+        assert tree.palette().color(role).name() == '#decafe'
+    finally:
+        qapp.setPalette(original)
+
+
 def test_parameter_hasdefault():
     opts = {"name": "param", "type": 'int', "value": 1}
 

@@ -15,7 +15,7 @@ Use ``toolbar=True`` to show the optional toolbar. Start with either theme::
     widget.setTheme('light')
 
 Pass an iterable of action names to display a subset, in the standard toolbar
-order. The default names are ``fit``, ``crosshair``, ``measure``, ``region``,
+order. The default names are ``fit``, ``pan_zoom``, ``crosshair``, ``measure``, ``region``,
 ``results``, ``export``, ``light`` and ``dark``. Add ``curves`` for the
 **Measurement curves** menu and ``system`` for a **System theme** button::
 
@@ -37,6 +37,10 @@ contains controls that do not fit and can show the last crosshair reading.
 
 **Fit to data** fits the visible plot items once using
 :meth:`ViewBox.autoRange <pyqtgraph.ViewBox.autoRange>`.
+
+**Rectangle zoom** switches the left mouse drag between panning and selecting
+a zoom rectangle. The checked state indicates rectangle zoom and follows
+changes made through the ViewBox context menu or ``setMouseMode()``.
 
 **Crosshair** follows the mouse inside the plotting area. The readout shows
 the current :class:`~pyqtgraph.ViewBox` coordinates at the pointer by default.

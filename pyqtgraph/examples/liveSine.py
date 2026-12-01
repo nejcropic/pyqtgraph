@@ -15,7 +15,9 @@ SAMPLES_PER_CYCLE = SAMPLE_RATE // FREQUENCY
 
 app = pg.mkQApp('Live 50 kHz Sine')
 window = pg.PlotWidget(
-    title='50 kHz sine wave', theme='light', toolbar=True,
+    title='50 kHz sine wave', theme='light',
+    toolbar=('fit', 'pan_zoom', 'crosshair', 'measure', 'region', 'results', 'curves',
+             'export', 'light', 'dark', 'system'),
     labels={'bottom': ('Time from latest sample', 's'), 'left': ('Amplitude', 'V')},
 )
 window.setWindowTitle('PyQtGraph · Live 50 kHz Sine')
