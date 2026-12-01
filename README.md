@@ -17,6 +17,9 @@ Despite being written entirely in python, the library is fast due to its
 heavy leverage of numpy for number crunching, Qt's GraphicsView framework for
 2D display, and OpenGL for 3D display.
 
+See the [fork user guide](doc/fork-guide.md) for the additional features,
+compatibility, and examples in this checkout.
+
 Requirements
 ------------
 
