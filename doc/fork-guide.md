@@ -17,7 +17,7 @@ It uses the `pyqtgraph` package name. The examples below use the `develop` branc
 
 ## Compatibility
 
-- The package requires **Python 3.12+**, **NumPy 2.2+**, `colorama`, and a supported Qt binding. The fork's focused checks covered **PyQt6 and PySide6 on Windows**. The upstream base also lists PyQt5 support. The fork-specific features have been verified with the Qt 6 bindings above.
+- The package requires **Python 3.11+**, **NumPy 2.2+**, `colorama`, and a supported Qt binding. The fork's focused checks covered **PyQt6 and PySide6 on Windows**. The upstream base also lists PyQt5 support. The fork-specific features have been verified with the Qt 6 bindings above.
 - Existing imports and ordinary plots still use `import pyqtgraph as pg` and `plot()`, `PlotWidget`, or `PlotDataItem`. The toolbar is off by default. A `PlotWidget` or `ParameterTree` created without a theme uses its legacy appearance.
 - An explicitly styled curve, axis, legend, or plot background keeps precedence over the theme. Each widget's theme applies locally.
 - Use a separate virtual environment if you also work with the released PyQtGraph package. `pip install pyqtgraph` from PyPI installs the upstream release. Install this checkout to use the fork's additions.
@@ -27,7 +27,7 @@ It uses the `pyqtgraph` package name. The examples below use the `develop` branc
 From the root of this PyQtGraph checkout, use the following commands in Windows PowerShell. Substitute `PySide6` in the install command if that is your Qt binding.
 
 ```powershell
-uv venv --python 3.12
+uv venv --python 3.11
 uv pip install -e . PyQt6
 .\.venv\Scripts\python.exe -m pyqtgraph.examples
 ```
