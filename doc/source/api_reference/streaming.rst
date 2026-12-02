@@ -33,7 +33,18 @@ as the viewport and retained history change.
 samples. ``curve.getData()`` returns the mapped and reduced display arrays,
 which correspond to ``curve.displayedGeneration``. ``buffer.state()`` reports
 the live generation and the retained and expired sample counts. Snapshots
-remain independent of subsequent appends.
+remain independent of subsequent appends and clears.
+
+Call ``buffer.clear()`` from an acquisition worker or the GUI thread to discard
+the current history while retaining the same buffer and capacity. Each call,
+including on an empty buffer, advances the generation and resets both sample
+counts to zero. A new ordered batch can start at any finite X value. Clear and
+append are serialized by the buffer lock.
+
+The next GUI refresh displays the latest buffer contents. With the scheduler
+paused or stopped, call ``curve.refresh()`` on the GUI thread to update the
+display immediately. ``curve.clear()`` clears only the graphics and keeps the
+retained history.
 
 Call ``widget.startStreaming(60)`` on a PlotWidget or GraphicsLayoutWidget
 to refresh all visible streaming items at a target of 60 Hz. One timer
@@ -45,7 +56,7 @@ to stop and start the timer. Manual refresh and viewport changes still work
 while the timer is paused or stopped. Each widget controls its own timer.
 
 .. autoclass:: pyqtgraph.StreamingPlotDataItem
-    :members: buffer, displayedGeneration, refresh
+    :members: buffer, clear, displayedGeneration, refresh
 
 .. autoclass:: pyqtgraph.streaming.StreamingBuffer
     :members:

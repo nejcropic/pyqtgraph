@@ -20,10 +20,11 @@ class StreamingState(NamedTuple):
 class StreamingBuffer:
     """Thread-safe, fixed-capacity history of float64 x/y samples.
 
-    A successful nonempty batch advances the generation once. Expired counts
-    samples discarded by the retention limit, including the prefix of oversized
-    batches. Acquisition loss upstream of this buffer requires source sequence
-    information and cannot be inferred from these counts.
+    A successful nonempty batch or a :meth:`clear` call advances the generation
+    once. Expired counts samples discarded by the retention limit since the
+    last clear, including the prefix of oversized batches. Acquisition loss
+    upstream of this buffer requires source sequence information and cannot be
+    inferred from these counts.
 
     Input arrays must stay stable for the duration of :meth:`extend`.
     Storage uses 16 bytes per retained slot, plus 16 bytes per copied sample
@@ -86,6 +87,17 @@ class StreamingBuffer:
             self._generation += 1
             self._received += count
 
+    def clear(self):
+        """Discard retained samples while keeping capacity and storage.
+
+        Every call advances the generation and zeros the retained and expired
+        counts. The next batch may restart X at an earlier value. A concurrent
+        append is either discarded or retained according to lock order.
+        """
+        with self._lock:
+            self._size = self._end = self._received = 0
+            self._generation += 1
+
     def state(self):
         """Return generation, retained count and expired count atomically."""
         with self._lock:
@@ -129,7 +141,7 @@ class StreamingBuffer:
             raise ValueError('window snapshots require an ordered buffer')
         return self._snapshotWindow(lower, upper, padding, None)
 
-    def _snapshotWindow(self, lower, upper, padding, target):
+    def _snapshotWindow(self, lower, upper, padding, target, *, previous=None):
         with self._lock:
             size = self._size
             start = (self._end - size) % self.capacity
@@ -148,6 +160,11 @@ class StreamingBuffer:
             right = bisect_right(first, upper) + bisect_right(second, upper)
             left = max(0, left - padding)
             right = min(size, right + padding)
+            # A caller's owned full snapshot also covers this selection.
+            if left == 0 and right == size and previous is not None:
+                generation, x, y = previous
+                if generation == self._generation and x.size == size:
+                    return (x, y), self._state()
             return self._copy((start + left) % self.capacity, right - left), self._state()
 
     def _copy(self, start, size):
