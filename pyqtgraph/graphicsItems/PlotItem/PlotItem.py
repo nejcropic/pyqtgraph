@@ -9,8 +9,14 @@ import numpy as np
 
 from ... import functions as fn, getConfigOption
 from ... import icons
-from ..._plotTheme import PLOT_GRID_ALPHA, apply_plot_theme
-from ...Qt import QtCore, QtWidgets
+from ..._plotTheme import (
+    PLOT_GRID_ALPHA,
+    apply_plot_theme,
+    connectSystemTheme,
+    resolveTheme,
+    validateTheme,
+)
+from ...Qt import QtCore, QtGui, QtWidgets
 from ...WidgetGroup import WidgetGroup
 from ...widgets.FileDialog import FileDialog
 from ..AxisItem import AxisItem
@@ -139,10 +145,21 @@ class PlotItem(GraphicsWidget):
         axisItems: dict[str, AxisItem] | None = None,
         enableMenu: bool = True,
         *,
+        theme=None,
+        toolbar=False,
         _theme=None,
         **kwargs
     ):  
         super().__init__(parent)
+        self._plotTools = None
+        self._toolbarTools = ()
+        if toolbar:
+            from ...widgets._plotTools import toolbarTools
+            self._toolbarTools = toolbarTools(toolbar)
+        self._themeName = None if theme is None else validateTheme(theme)
+        if self._themeName is not None:
+            _theme = resolveTheme(self._themeName)
+            self._setPanelTheme(_theme)
 
         self.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Expanding,
@@ -302,6 +319,8 @@ class PlotItem(GraphicsWidget):
 
         if kwargs:
             self.plot(**kwargs)        
+        if self._themeName == 'system':
+            connectSystemTheme(self._updateSystemTheme, True)
         
     def implements(self, interface=None):
         return interface in ['ViewBoxWrapper']
@@ -410,6 +429,72 @@ class PlotItem(GraphicsWidget):
             )           
             axisVisible = k in visibleAxes
             self.showAxis(k, axisVisible)
+
+    def setTheme(self, theme):
+        """Set a local light, dark, system or legacy theme.
+
+        A PlotItem with no constructor theme inherits its GraphicsLayoutWidget
+        theme. Calling this method sets an explicit theme. None selects legacy.
+        """
+        name = validateTheme(theme)
+        if self._themeName != name:
+            if self._themeName == 'system':
+                connectSystemTheme(self._updateSystemTheme, False)
+            self._themeName = name
+            if name == 'system':
+                connectSystemTheme(self._updateSystemTheme, True)
+        self._setPlotTheme(resolveTheme(name))
+        self._setPanelTheme(self._theme)
+        if self._plotTools is not None:
+            self._plotTools.setAppearance(self._theme, name)
+
+    @QtCore.Slot()
+    def _updateSystemTheme(self):
+        self.setTheme('system')
+
+    def _setPanelTheme(self, theme):
+        palette = self.palette()
+        role = QtGui.QPalette.ColorRole.Window
+        applied = getattr(self, '_themePanelBrush', None)
+        if applied is None:
+            if theme is None or self.autoFillBackground():
+                return
+            self._originalPanelPalette = palette
+        elif applied is False:
+            return
+        elif not self.autoFillBackground() or palette.brush(role) != applied:
+            self._themePanelBrush = False
+            return
+
+        if theme is None:
+            palette.setBrush(role, self._originalPanelPalette.brush(role))
+            self._themePanelBrush = None
+        else:
+            self._themePanelBrush = fn.mkBrush(theme['background'])
+            palette.setBrush(role, self._themePanelBrush)
+        self.setPalette(palette)
+        self.setAutoFillBackground(theme is not None)
+
+    def _requirePlotTools(self):
+        if self._plotTools is None:
+            raise RuntimeError('the plot requires an optional plot toolbar')
+        return self._plotTools
+
+    def setMeasurementCurves(self, curves=None):
+        """Select this plot's curves for sample-based A/B and region readouts."""
+        self._requirePlotTools().setMeasurementCurves(curves)
+
+    def setCursorSnapCurve(self, curve=None):
+        """Snap this plot's cursors to a curve, or use free coordinates."""
+        self._requirePlotTools().setCursorSnapCurve(curve)
+
+    def setSampleRate(self, rate):
+        """Set this plot's sample-rate readout in samples per second."""
+        self._requirePlotTools().setSampleRate(rate)
+
+    def setSampleRateSource(self, source, *, secondsPerUnit=None):
+        """Select this plot's source for its sample-rate readout."""
+        self._requirePlotTools().setSampleRateSource(source, secondsPerUnit=secondsPerUnit)
 
     def _setPlotTheme(self, theme):
         previous = self._theme
@@ -564,6 +649,10 @@ class PlotItem(GraphicsWidget):
         ## the solution is to manually remove all widgets before scene.clear() is called
         if self.ctrlMenu is None: ## already shut down
             return
+        if self._plotTools is not None:
+            self._plotTools.parent()._layoutChanged(self, False)
+        if self._themeName == 'system':
+            connectSystemTheme(self._updateSystemTheme, False)
         self.ctrlMenu.setParent(None)
         self.ctrlMenu = None
         

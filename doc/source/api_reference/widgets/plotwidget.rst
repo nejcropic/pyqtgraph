@@ -121,3 +121,8 @@ other data exporters use their usual plot data.
     :members:
 
     .. automethod:: pyqtgraph.PlotWidget.__init__
+    .. automethod:: pyqtgraph.PlotWidget.setTheme
+    .. automethod:: pyqtgraph.PlotWidget.startStreaming
+    .. automethod:: pyqtgraph.PlotWidget.pauseStreaming
+    .. automethod:: pyqtgraph.PlotWidget.resumeStreaming
+    .. automethod:: pyqtgraph.PlotWidget.stopStreaming

@@ -16,9 +16,9 @@ def test_plot_toolbar_is_opt_in(qtbot):
 
 
 def test_incoming_sample_rate_counts_batches_and_stops_cleanly(qtbot, monkeypatch):
-    plot_widget = import_module('pyqtgraph.widgets.PlotWidget')
+    plot_tools = import_module('pyqtgraph.widgets._plotTools')
     now = 10.0
-    monkeypatch.setattr(plot_widget, 'monotonic', lambda: now)
+    monkeypatch.setattr(plot_tools, 'monotonic', lambda: now)
     widget = pg.PlotWidget(toolbar=('sample_rate', 'light', 'dark'))
     qtbot.addWidget(widget)
     buffer = pg.StreamingPlotDataItem(2).buffer
@@ -567,7 +567,7 @@ def test_unselected_snap_curve_update_skips_region_stats(qtbot, monkeypatch):
     widget.setMeasurementCurves([measured])
     for name in ('measure', 'region', 'results'):
         widget._toolActions[name].trigger()
-    qtbot.waitUntil(lambda: not widget._measurementTimer.isActive())
+    assert widget._measurementTimer is None
 
     def unexpected_region_report():
         pytest.fail('Changing a snap-only curve should not recompute region statistics.')

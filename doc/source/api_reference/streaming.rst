@@ -35,8 +35,9 @@ which correspond to ``curve.displayedGeneration``. ``buffer.state()`` reports
 the live generation and the retained and expired sample counts. Snapshots
 remain independent of subsequent appends.
 
-Call ``widget.startStreaming(60)`` to refresh all visible streaming items in
-one widget at a target of 60 Hz. One timer serves the widget. Unchanged
+Call ``widget.startStreaming(60)`` on a PlotWidget or GraphicsLayoutWidget
+to refresh all visible streaming items at a target of 60 Hz. One timer
+serves the widget, including plots in nested layouts. Unchanged
 generations are skipped when the viewport is unchanged. Call
 ``pauseStreaming()`` and ``resumeStreaming()`` to suspend and restore automatic
 refresh at the same cadence. Use ``stopStreaming()`` and ``startStreaming()``

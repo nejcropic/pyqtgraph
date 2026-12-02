@@ -7,7 +7,7 @@ It uses the `pyqtgraph` package name. The examples below use the `develop` branc
 
 | Area | What the fork adds |
 | --- | --- |
-| Streaming | A thread-safe, fixed-capacity X/Y ring, a viewport-aware streaming curve, and an optional refresh timer per plot widget. |
+| Streaming | A thread-safe, fixed-capacity X/Y ring, a viewport-aware streaming curve, and an optional refresh timer per widget or graphics layout. |
 | Plot appearance | Local light, dark, and system themes for `PlotWidget`, with themed axes, grid, legend, and controls. Call `setTheme()` to switch at runtime. |
 | Navigation | An optional toolbar with Fit to data, a Pan / Rectangle zoom toggle, and a crosshair with a coordinate readout. The zoom toggle follows the ViewBox context menu. |
 | Measurements | Movable A/B cursors, optional snapping to original samples, curve selection, and a draggable X interval. A floating readout shows cursor differences and interval statistics. |
@@ -56,6 +56,10 @@ pg.exec()
 Use **Measure A/B** and **Results** for the cursor coordinates and differences. Use **X statistics** to select an interval. The results count finite original samples in that interval, including samples omitted from the drawing by downsampling. Statistics include minimum, maximum, mean, peak-to-peak, RMS, and population standard deviation. The readout shows logarithmic axis coordinates in log10 units. See the [PlotWidget API reference](source/api_reference/widgets/plotwidget.rst) for the rules on units, interpolation, invalid samples, and export.
 
 For a standard set of controls, pass `toolbar=True`. Pass an iterable of action names to choose the controls. The `curves` and `system` actions are optional additions to the default set.
+
+For several plots, use `pg.GraphicsLayoutWidget(theme='light', toolbar=True)`. Click a plot to target it with the shared toolbar. Pass `toolbar=True` or a list of actions to `addPlot()` to place controls under an individual plot. Measurement and sample-rate settings belong to each plot. A plot can inherit the layout theme or set its own. See the [GraphicsLayoutWidget reference](source/api_reference/widgets/graphicslayoutwidget.rst) and try **Live 50 kHz Sine** or **Linked Streaming Plots** in the examples browser.
+
+The [layout benchmark](../benchmarks/plot_layout_streaming.md) measures ordinary plot updates and streaming in separate widgets and a shared layout.
 
 ## Display a bounded stream
 

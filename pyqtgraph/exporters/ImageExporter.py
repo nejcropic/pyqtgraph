@@ -58,10 +58,7 @@ class ImageExporter(Exporter):
         ])
         self.params.param('width').sigValueChanged.connect(self.widthChanged)
         self.params.param('height').sigValueChanged.connect(self.heightChanged)
-        self._canIncludeMeasurementResults = (
-            getattr(view, '_plotResults', None) is not None
-            and (item is scene or item is view.getPlotItem())
-        )
+        self._canIncludeMeasurementResults = bool(self._measurementControllers(view))
         if self._canIncludeMeasurementResults:
             self.params.addChild({
                 'name': 'includeMeasurementResults',
@@ -70,6 +67,17 @@ class ImageExporter(Exporter):
                 'value': False,
             })
         
+    def _measurementControllers(self, view):
+        controllers = getattr(view, '_measurementControllers', None)
+        if controllers is None:
+            return ()
+        item = self.item
+        if item is view.scene():
+            return controllers()
+        return tuple(controller for controller in controllers()
+                     if item is controller.plotItem or
+                     (isinstance(item, QtWidgets.QGraphicsItem) and item.isAncestorOf(controller.plotItem)))
+
     def widthChanged(self):
         sr = self.getSourceRect()
         ar = float(sr.height()) / sr.width()
@@ -128,7 +136,8 @@ class ImageExporter(Exporter):
             painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, self.params['antialias'])
             self.getScene().render(painter, QtCore.QRectF(targetRect), QtCore.QRectF(sourceRect))
             if self._canIncludeMeasurementResults and self.params['includeMeasurementResults']:
-                self.getScene().views()[0]._renderMeasurementResults(painter, targetRect, sourceRect)
+                for controller in self._measurementControllers(self.getScene().views()[0]):
+                    controller.renderResults(painter, targetRect, sourceRect)
         finally:
             self.setExportMode(False)
             painter.end()

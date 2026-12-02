@@ -17,6 +17,8 @@ class GraphicsLayout(GraphicsWidget):
     This is usually created automatically as part of a :class:`GraphicsLayoutWidget <pyqtgraph.GraphicsLayoutWidget>`.
     """
 
+    _sigItemsChanged = QtCore.Signal(object, bool)
+
     def __init__(
         self,
         parent: QtWidgets.QGraphicsItem | None=None,
@@ -163,6 +165,9 @@ class GraphicsLayout(GraphicsWidget):
                                # Allows some PyQtGraph features to also work without Qt event loop.
         
         self.nextColumn()
+        if isinstance(item, GraphicsLayout):
+            item._sigItemsChanged.connect(self._sigItemsChanged)
+        self._sigItemsChanged.emit(item, True)
 
     def getItem(self, row, col):
         """Return the item in (*row*, *col*). If the cell is empty, return None."""
@@ -197,6 +202,9 @@ class GraphicsLayout(GraphicsWidget):
     def removeItem(self, item):
         """Remove *item* from the layout."""
         ind = self.itemIndex(item)
+        self._sigItemsChanged.emit(item, False)
+        if isinstance(item, GraphicsLayout):
+            item._sigItemsChanged.disconnect(self._sigItemsChanged)
         
         # Remove the item from the layout and scene
         self.layout_.removeAt(ind)

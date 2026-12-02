@@ -1,4 +1,4 @@
-from .Qt import QtGui
+from .Qt import QtGui, QtWidgets
 
 
 PLOT_GRID_ALPHA = 0.20
@@ -94,3 +94,35 @@ def apply_plot_theme(widget, theme):
         QMenu::item:selected {{ background: {checked}; color: {foreground}; }}
         QMenu::item:disabled {{ color: {axis}; }}
     '''.format_map(theme))
+
+
+def validateTheme(theme):
+    if theme is None:
+        return 'legacy'
+    if theme not in ('legacy', 'light', 'dark', 'system'):
+        raise ValueError(f"Unknown plot theme {theme!r}; expected 'legacy', 'light', 'dark' or 'system'")
+    return theme
+
+
+def resolveTheme(theme):
+    if theme == 'system':
+        hints = QtWidgets.QApplication.styleHints()
+        if hasattr(hints, 'colorScheme'):
+            scheme = hints.colorScheme().name
+            if scheme in ('Light', 'Dark'):
+                return PLOT_THEMES[scheme.lower()]
+        palette = QtWidgets.QApplication.palette()
+        theme = 'dark' if palette.window().color().lightness() < 128 else 'light'
+    return PLOT_THEMES.get(theme)
+
+
+def connectSystemTheme(update, enabled):
+    hints = QtWidgets.QApplication.styleHints()
+    signals = [QtWidgets.QApplication.instance().paletteChanged]
+    if hasattr(hints, 'colorSchemeChanged'):
+        signals.append(hints.colorSchemeChanged)
+    for signal in signals:
+        if enabled:
+            signal.connect(update)
+        else:
+            signal.disconnect(update)

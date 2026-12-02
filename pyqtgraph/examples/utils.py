@@ -9,6 +9,7 @@ examples_ = OrderedDict([
     ('Basic Plotting', Namespace(filename='Plotting.py', recommended=True)),
     ('Modern Plot', 'modernPlot.py'),
     ('Live 50 kHz Sine', 'liveSine.py'),
+    ('Linked Streaming Plots', 'linkedStreamingPlots.py'),
     ('ImageView', Namespace(filename='ImageView.py', recommended=True)),
     ('ParameterTree', Namespace(filename='parametertree.py', recommended=True)),
     ('Plotting Datasets', 'MultiDataPlot.py'),
