@@ -106,8 +106,9 @@ class StreamingPlotDataItem(PlotDataItem):
             return self.curve._dataBoundsForData(x, x, ax, frac, orthoRange)
         elif ax == 1 and orthoRange is not None and not log_x:
             x, y = self.buffer.snapshotWindow(*orthoRange, padding=0)[0]
-        elif (self._windowKey is None and self._dataset is not None
-              and self.buffer.state().generation == self._displayedGeneration):
+        elif (self._dataset is not None
+              and (state := self.buffer.state()).generation == self._displayedGeneration
+              and self._dataset.x.size == state.retained):
             # Auto-range can use the full, owned snapshot from this refresh.
             x, y = self._dataset.x, self._dataset.y
         else:
@@ -128,7 +129,8 @@ class StreamingPlotDataItem(PlotDataItem):
         ds = self.opts['downsample']
         padding = max(1, ds) if isinstance(ds, int) else 1
         target = view.width() * self.opts['autoDownsampleFactor'] if self.opts['autoDownsample'] else 0
-        return rect.left(), rect.right(), padding, target
+        # Keep the exact width used by auto-downsampling for comparisons after a pan.
+        return rect.left(), rect.right(), padding, target, rect.width()
 
     def _clipDisplayInput(self):
         return (self._windowKey is None and super()._clipDisplayInput()
@@ -149,14 +151,18 @@ class StreamingPlotDataItem(PlotDataItem):
         if self._displayedGeneration is not None and key == self._windowKey:
             if not refresh or self.buffer.state().generation == self._displayedGeneration:
                 return False
+        dataset = self._dataset
         if key is None:
             (x, y), state = self.buffer.snapshotWithState()
         else:
-            (x, y), state = self.buffer._snapshotWindow(*key)
+            cached = None if dataset is None else (self._displayedGeneration, dataset.x, dataset.y)
+            (x, y), state = self.buffer._snapshotWindow(*key[:4], previous=cached)
         previous = (self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay)
         self._windowKey = key
-        self._dataset = PlotDataset(x, y, xAllFinite=True) if x.size else None
-        self._datasetMapped = self._datasetDisplay = None
+        if dataset is None or x is not dataset.x:
+            self._dataset = PlotDataset(x, y, xAllFinite=True) if x.size else None
+            self._datasetMapped = None
+        self._datasetDisplay = None
         try:
             if state.retained == 0 and previous[1] is not None:
                 self.curve.clear()
@@ -185,6 +191,22 @@ class StreamingPlotDataItem(PlotDataItem):
         if self._displayedGeneration != previous:
             self.informViewBoundsChanged()
             self.sigPlotChanged.emit(self)
+
+    @QtCore.Slot(object, object)
+    @QtCore.Slot(object, object, object)
+    def viewRangeChanged(self, vb=None, ranges=None, changed=None):
+        if (changed is not None and changed[0] and not changed[1]
+                and self._windowKey is not None and self._datasetDisplay is not None):
+            key = self._window()
+            x = self._dataset.x
+            if (key is not None and key[2:] == self._windowKey[2:]
+                    and key[0] <= x[0] and x[-1] <= key[1]):
+                state = self.buffer.state()
+                if state.generation == self._displayedGeneration and state.retained == x.size:
+                    # The translated viewport still shows the same samples at the same scale.
+                    self._windowKey = key
+                    return
+        super().viewRangeChanged(vb, ranges, changed)
 
     @QtCore.Slot()
     def viewTransformChanged(self):

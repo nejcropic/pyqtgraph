@@ -305,9 +305,10 @@ def test_linked_streaming_refresh_preserves_bounds_and_measurements(qtbot, monke
     qtbot.addWidget(host)
     host.resize(640, 480)
     plots[1].setXLink(plots[0])
-    curves = [pg.StreamingPlotDataItem(8, clipToView=True) for _ in plots]
+    curves = [pg.StreamingPlotDataItem(8) for _ in plots]
     for plot, curve in zip(plots, curves):
         plot.addItem(curve)
+        curve.setClipToView(True)
         curve.buffer.extend(np.arange(8), np.arange(8))
     with qtbot.waitExposed(host):
         host.show()
@@ -348,6 +349,55 @@ def test_linked_streaming_refresh_preserves_bounds_and_measurements(qtbot, monke
                 ['n', '=', '4'], ['min', '=', str(start)], ['max', '=', str(start + 3)],
             ]
     assert not copies
+
+
+def test_streaming_reuses_full_window_on_pan_and_auto_range(qtbot, monkeypatch):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    widget.setXRange(-10, 20, padding=0)
+    curve = pg.StreamingPlotDataItem(8)
+    widget.addItem(curve)
+    curve.setClipToView(True)
+    curve.buffer.extend(np.arange(12), np.arange(12))
+    assert curve.refresh()
+    snapshot = curve.buffer._copy
+    copied_sizes = []
+
+    def counted_copy(start, size):
+        copied_sizes.append(size)
+        return snapshot(start, size)
+
+    monkeypatch.setattr(curve.buffer, '_copy', counted_copy)
+    displayed = curve._datasetDisplay
+    widget.setXRange(-9, 21, padding=0)
+    assert curve.dataBounds(1) == (4, 11)
+    np.testing.assert_array_equal(curve.getData(), [np.arange(4, 12)] * 2)
+    assert not copied_sizes
+    assert curve._datasetDisplay is displayed
+
+    widget.setXRange(-9, 25, padding=0)
+    assert curve._datasetDisplay is not displayed
+    assert not copied_sizes
+
+    widget.setXRange(6, 8, padding=0)
+    np.testing.assert_array_equal(curve.getData(), [np.arange(5, 10)] * 2)
+    assert curve.dataBounds(1) == (4, 11)
+    assert copied_sizes == [5, 8]
+
+    curve.buffer.extend([12], [20])
+    assert curve.dataBounds(1) == (5, 20)
+    widget.setXRange(-9, 21, padding=0)
+    x, y = curve.getData()
+    np.testing.assert_array_equal(x, np.arange(5, 13))
+    assert y[-1] == 20
+
+    curve.buffer.extend([13], [22])
+    widget.setXRange(-8, 22, padding=0)
+    x, y = curve.getData()
+    np.testing.assert_array_equal(x, np.arange(6, 14))
+    assert y[-1] == 22
 
 
 def test_streaming_view_keeps_duplicate_samples_at_right_edge(qtbot):

@@ -141,7 +141,7 @@ class StreamingBuffer:
             raise ValueError('window snapshots require an ordered buffer')
         return self._snapshotWindow(lower, upper, padding, None)
 
-    def _snapshotWindow(self, lower, upper, padding, target):
+    def _snapshotWindow(self, lower, upper, padding, target, *, previous=None):
         with self._lock:
             size = self._size
             start = (self._end - size) % self.capacity
@@ -160,6 +160,11 @@ class StreamingBuffer:
             right = bisect_right(first, upper) + bisect_right(second, upper)
             left = max(0, left - padding)
             right = min(size, right + padding)
+            # A caller's owned full snapshot also covers this selection.
+            if left == 0 and right == size and previous is not None:
+                generation, x, y = previous
+                if generation == self._generation and x.size == size:
+                    return (x, y), self._state()
             return self._copy((start + left) % self.capacity, right - left), self._state()
 
     def _copy(self, start, size):
