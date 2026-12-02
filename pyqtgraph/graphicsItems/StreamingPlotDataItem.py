@@ -76,7 +76,7 @@ class StreamingPlotDataItem(PlotDataItem):
         super().setSymbolSize(size)
 
     def clear(self):
-        """Clear display until the next refresh. The buffer keeps its history."""
+        """Clear display until the next refresh. Use ``buffer.clear()`` to discard history."""
         self._displayedGeneration = None
         self._windowKey = None
         super().clear()
@@ -158,6 +158,9 @@ class StreamingPlotDataItem(PlotDataItem):
         self._dataset = PlotDataset(x, y, xAllFinite=True) if x.size else None
         self._datasetMapped = self._datasetDisplay = None
         try:
+            if state.retained == 0 and previous[1] is not None:
+                self.curve.clear()
+                self.scatter.clear()
             super().updateItems(styleUpdate)
         except Exception:
             self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay = previous

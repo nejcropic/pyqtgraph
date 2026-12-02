@@ -20,10 +20,11 @@ class StreamingState(NamedTuple):
 class StreamingBuffer:
     """Thread-safe, fixed-capacity history of float64 x/y samples.
 
-    A successful nonempty batch advances the generation once. Expired counts
-    samples discarded by the retention limit, including the prefix of oversized
-    batches. Acquisition loss upstream of this buffer requires source sequence
-    information and cannot be inferred from these counts.
+    A successful nonempty batch or a :meth:`clear` call advances the generation
+    once. Expired counts samples discarded by the retention limit since the
+    last clear, including the prefix of oversized batches. Acquisition loss
+    upstream of this buffer requires source sequence information and cannot be
+    inferred from these counts.
 
     Input arrays must stay stable for the duration of :meth:`extend`.
     Storage uses 16 bytes per retained slot, plus 16 bytes per copied sample
@@ -85,6 +86,17 @@ class StreamingBuffer:
                 self._size = min(self._size + count, self.capacity)
             self._generation += 1
             self._received += count
+
+    def clear(self):
+        """Discard retained samples while keeping capacity and storage.
+
+        Every call advances the generation and zeros the retained and expired
+        counts. The next batch may restart X at an earlier value. A concurrent
+        append is either discarded or retained according to lock order.
+        """
+        with self._lock:
+            self._size = self._end = self._received = 0
+            self._generation += 1
 
     def state(self):
         """Return generation, retained count and expired count atomically."""
