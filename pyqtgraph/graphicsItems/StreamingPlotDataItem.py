@@ -106,6 +106,10 @@ class StreamingPlotDataItem(PlotDataItem):
             return self.curve._dataBoundsForData(x, x, ax, frac, orthoRange)
         elif ax == 1 and orthoRange is not None and not log_x:
             x, y = self.buffer.snapshotWindow(*orthoRange, padding=0)[0]
+        elif (self._windowKey is None and self._dataset is not None
+              and self.buffer.state().generation == self._displayedGeneration):
+            # Auto-range can use the full, owned snapshot from this refresh.
+            x, y = self._dataset.x, self._dataset.y
         else:
             x, y = self.buffer.snapshot()
         if log_x or log_y:

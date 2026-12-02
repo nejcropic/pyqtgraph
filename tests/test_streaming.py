@@ -105,6 +105,7 @@ def test_streaming_curve_manual_refresh_and_pan(qtbot, tmp_path):
     np.testing.assert_array_equal(y, -x)
     np.testing.assert_array_equal(curve.getOriginalDataset()[0], np.arange(200))
     assert curve.dataBounds(0) == (0, 199)
+    assert curve.dataBounds(1) == (-199, 0)
     assert plot._samplesFor(curve).nearest(2.1) == (2, -2)
     path = tmp_path / 'history.csv'
     CSVExporter(plot.getPlotItem()).export(str(path))
@@ -135,6 +136,102 @@ def test_streaming_window_search_across_wrap_and_validation():
         with pytest.raises(ValueError, match='ordered'):
             ring.extend(invalid, invalid)
     assert ring.state() == state
+
+
+def test_streaming_auto_range_reuses_current_full_snapshot(qtbot, monkeypatch):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    curve = pg.StreamingPlotDataItem(3)
+    widget.addItem(curve)
+    curve.buffer.extend([1, 2, 3], [10, 20, 30])
+    assert curve.refresh()
+
+    calls = []
+    snapshot = curve.buffer.snapshot
+
+    def counted_snapshot():
+        calls.append(True)
+        return snapshot()
+
+    monkeypatch.setattr(curve.buffer, 'snapshot', counted_snapshot)
+    widget.getViewBox().updateAutoRange()
+    assert widget.viewRange()[1][0] <= 10
+    assert widget.viewRange()[1][1] >= 30
+    assert not calls
+
+    # Bounds still see the latest retained samples between GUI refreshes.
+    curve.buffer.extend([4], [40])
+    assert curve.dataBounds(1) == (20, 40)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('shared', [False, True], ids=['widgets', 'shared-layout'])
+def test_linked_streaming_refresh_preserves_bounds_and_measurements(qtbot, monkeypatch, shared):
+    import pyqtgraph as pg
+    from pyqtgraph.Qt import QtWidgets
+    from pyqtgraph.widgets._plotRegionStats import _PlotRegionStats
+
+    if shared:
+        if not hasattr(pg.GraphicsLayoutWidget, 'startStreaming'):
+            pytest.skip('the shared scheduler is available on develop')
+        host = pg.GraphicsLayoutWidget()
+        views = [host]
+        plots = [host.addPlot(row=row, col=0) for row in range(2)]
+    else:
+        host = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(host)
+        views = [pg.PlotWidget() for _ in range(2)]
+        for view in views:
+            layout.addWidget(view)
+        plots = [view.getPlotItem() for view in views]
+    qtbot.addWidget(host)
+    host.resize(640, 480)
+    plots[1].setXLink(plots[0])
+    curves = [pg.StreamingPlotDataItem(8, clipToView=True) for _ in plots]
+    for plot, curve in zip(plots, curves):
+        plot.addItem(curve)
+        curve.buffer.extend(np.arange(8), np.arange(8))
+    with qtbot.waitExposed(host):
+        host.show()
+    for view in views:
+        view.startStreaming(1)
+
+    leader = curves[0]
+    full_snapshot = leader.buffer.snapshot
+    copies = []
+
+    def counted_snapshot():
+        copies.append(True)
+        return full_snapshot()
+
+    monkeypatch.setattr(leader.buffer, 'snapshot', counted_snapshot)
+    measurements = _PlotRegionStats(plots[1], host)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        for start in (8, 12):
+            batch = np.arange(start, start + 4)
+            for curve in curves:
+                worker.submit(curve.buffer.extend, batch, batch).result()
+            for view in views:
+                view._streamingTimer.timeout.emit()
+            for plot in plots:
+                plot.getViewBox().prepareForPaint()
+
+            for plot, curve in zip(plots, curves):
+                assert curve.displayedGeneration == start // 4
+                lower, upper = plot.viewRange()[1]
+                assert lower <= start - 4 < start + 3 <= upper
+                x, y = curve.getData()
+                np.testing.assert_array_equal(x, y)
+                assert x[-1] == start + 3
+            assert plots[1].getViewBox().linkedView(0) is plots[0].getViewBox()
+            np.testing.assert_allclose(plots[1].viewRange()[0], plots[0].viewRange()[0])
+            stats = measurements._curveStats(curves[1], start, start + 3).splitlines()
+            assert [line.split() for line in stats[:3]] == [
+                ['n', '=', '4'], ['min', '=', str(start)], ['max', '=', str(start + 3)],
+            ]
+    assert not copies
 
 
 def test_streaming_view_keeps_duplicate_samples_at_right_edge(qtbot):
