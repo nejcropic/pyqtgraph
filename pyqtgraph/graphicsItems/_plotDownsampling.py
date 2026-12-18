@@ -26,16 +26,21 @@ def _reduceRun(x, y, factor, method, center):
     if remainder:
         minima = np.append(minima, y[-remainder:].argmin())
         maxima = np.append(maxima, y[-remainder:].argmax())
-    first = starts + np.minimum(minima, maxima)
-    second = starts + np.maximum(minima, maxima)
-    distinct = first != second
-    indices = np.column_stack((first, second))
-    keep = np.column_stack((np.ones(len(starts), dtype=bool), distinct))
-    values = y[indices[keep]]
+    indices = np.empty(2 * len(starts), dtype=np.intp)
+    indices[::2] = starts + np.minimum(minima, maxima)
+    indices[1::2] = starts + np.maximum(minima, maxima)
+    distinct = minima != maxima
+    keep = slice(None)
+    if not distinct.all():
+        keep = np.ones(indices.size, dtype=bool)
+        keep[1::2] = distinct
+    selected = indices[keep]
+    values = y[selected]
     if center:
-        edges = np.column_stack((starts, second))
-        return np.r_[x[edges[keep]], x[-1]], values
-    return x[indices[keep]], values
+        # A centered step starts at the bin edge, even if its first extremum is later.
+        indices[::2] = starts
+        return np.r_[x[indices[keep]], x[-1]], values
+    return x[selected], values
 
 
 def reducePlotData(x, y, factor, method, step, mode, connect, x_finite, y_finite):
