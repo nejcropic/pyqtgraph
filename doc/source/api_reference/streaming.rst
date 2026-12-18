@@ -20,8 +20,22 @@ The item requires finite, nondecreasing X values. Y may contain gaps.
     curve.refresh()
 
 With clip-to-view enabled and a fixed X axis in a ``ViewBox``, the item copies the visible
-interval and neighbors for reduction. X auto-range, log X, pair connections
-and whole-history transformations can require the full retained history.
+interval and neighbors for reduction, also on a logarithmic X axis and with
+``connect='pairs'``. Pair windows start on an even absolute sample index, so
+pairs keep their partners. On a log X axis, samples with nonpositive X are left
+out. X auto-range and whole-history transformations, such as FFT, can require
+the full retained history.
+
+Peak and mean downsampling bins are aligned to the absolute sample index, so
+the envelope of retained samples does not change while the view scrolls or new
+samples arrive. A plain :class:`~pyqtgraph.PlotDataItem` aligns bins to the
+first sample passed to ``setData()``: a rolling array that you replace on each
+update shifts the bins and can still change the envelope. With clip-to-view, a
+clipped ``PlotDataItem`` now also aligns bins to that first sample rather than
+to the first visible sample, so its reduced X positions can differ from earlier
+versions. Runs that follow a non-finite sample start their bins at the gap, and
+with ``connect='all'`` non-finite samples are removed before reduction, so the
+envelope can still change in these cases when the view moves.
 After the first refresh a viewport change can read the latest history.
 The buffer replaces its oldest samples as it fills.
 

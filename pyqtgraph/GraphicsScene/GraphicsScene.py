@@ -100,7 +100,7 @@ class GraphicsScene(QtWidgets.QGraphicsScene):
         self.minDragTime = 0.5  # drags shorter than 0.5 sec are interpreted as clicks
         
         self.contextMenu = [QtGui.QAction(QtCore.QCoreApplication.translate("GraphicsScene", "Export..."), self)]
-        self.contextMenu[0].triggered.connect(lambda: self.showExportDialog())
+        self.contextMenu[0].triggered.connect(self._showContextExportDialog)
         
         self.exportDialog = None
         self._lastMoveEventTime = 0
@@ -545,6 +545,11 @@ class GraphicsScene(QtWidgets.QGraphicsScene):
     def getContextMenus(self, event):
         self.contextMenuItem = event.acceptedItem
         return self.contextMenu
+
+    @QtCore.Slot()
+    def _showContextExportDialog(self):
+        # A bound method, unlike a lambda over self, lets PyQt collect the scene.
+        self.showExportDialog()
 
     @QtCore.Slot()
     def showExportDialog(self, item=None):

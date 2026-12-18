@@ -6,6 +6,7 @@ Distributed under MIT/X11 license. See license.txt for more information.
 
 import math
 from operator import index
+import re
 from time import monotonic
 
 import numpy as np
@@ -36,6 +37,10 @@ _TOOLBAR_ICON_PATHS = {
 _DEFAULT_TOOLS = ('fit', 'pan_zoom', 'crosshair', 'measure', 'region', 'results', 'export', 'light', 'dark')
 _SECONDS_PER_UNIT = {'s': 1, 'ms': 1e-3, 'µs': 1e-6, 'us': 1e-6, 'ns': 1e-9}
 _SAMPLE_RATE_WINDOW = 1025
+# Active while focus is in the plot view that shows the action on its main toolbar.
+_TOOL_SHORTCUTS = {
+    'fit': 'F', 'pan_zoom': 'Z', 'crosshair': 'C', 'measure': 'M', 'region': 'R', 'results': 'T',
+}
 
 
 class _ToolbarIcon(QtGui.QIconEngine):
@@ -109,6 +114,70 @@ class _SampleRateReadout(QtWidgets.QWidgetAction):
                 label.setToolTip(tooltip)
 
 
+_CURSOR_NUMBER = re.compile(r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([' + fn.SI_PREFIXES_INPUT + r']?)')
+
+
+def parseCursorValue(text, units=''):
+    """Parse a cursor X position such as ``'2.5'``, ``'2,5'`` or ``'250 ms'``.
+
+    A unit, when typed, must match `units`, and an SI prefix requires it.
+    Return a finite float, or None for invalid text.
+    """
+    text = text.strip()
+    if ',' in text and '.' not in text:
+        text = text.replace(',', '.')  # decimal comma, as in many locales
+    has_units = bool(units) and text.endswith(units)
+    if has_units:
+        text = text[:-len(units)].rstrip()
+    match = _CURSOR_NUMBER.fullmatch(text)
+    if match is None or (match.group(2).strip() and not has_units):
+        return None
+    value = fn.siApply(float(match.group(1)), match.group(2).strip())
+    return value if math.isfinite(value) else None
+
+
+def formatCursorValue(value, units=''):
+    if not math.isfinite(value):
+        return str(value)
+    if not units:
+        return f'{value:.12g}'
+    scale, prefix = fn.siScale(value)
+    if prefix.startswith('e'):  # beyond the SI prefixes
+        return f'{value:.12g} {units}'
+    return f'{value * scale:.12g} {prefix}{units}'
+
+
+class _CursorInputs(QtWidgets.QWidgetAction):
+    """Line edits for the X positions of cursors A and B in data units."""
+
+    def __init__(self, tools):
+        super().__init__(tools)
+        self._tools = tools
+
+    def createWidget(self, parent):
+        widget = QtWidgets.QWidget(parent)
+        layout = QtWidgets.QHBoxLayout(widget)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(4)
+        for cursor, name in enumerate('AB'):
+            label = QtWidgets.QLabel(name, widget)
+            edit = QtWidgets.QLineEdit(widget)
+            label.setBuddy(edit)
+            edit.cursorIndex = cursor
+            edit.setMinimumWidth(edit.fontMetrics().horizontalAdvance('-0.000000000000 ms') + 12)
+            edit.setAccessibleName(self.tr('Cursor {name} X position').format(name=name))
+            edit.setToolTip(self.tr('X position of cursor {name} in data units, '
+                                    'for example 2.5 or 250 ms. Press Enter to apply.').format(name=name))
+            edit.editingFinished.connect(self._tools._applyCursorInput)
+            layout.addWidget(label)
+            layout.addWidget(edit)
+        self._tools._syncCursorInputs()
+        return widget
+
+    def lineEdits(self):
+        return [edit for widget in self.createdWidgets() for edit in widget.findChildren(QtWidgets.QLineEdit)]
+
+
 def toolbarTools(toolbar):
     tools = frozenset(_DEFAULT_TOOLS if toolbar is True else (toolbar or ()))
     unknown = tools - _TOOLBAR_ICON_PATHS.keys() - {'sample_rate'}
@@ -151,22 +220,28 @@ class _PlotTools(QtCore.QObject):
         self._iconColors = None
         self._localToolbar = None
 
-        self._addTool('fit', self.tr('Fit to data'), self._fitToData)
+        self._addTool('fit', self.tr('Fit to data'), self._fitToData,
+                      description=self.tr('Show all data, including samples outside the view'))
         view = plot.getViewBox()
         if 'pan_zoom' in tools:
-            self._addTool('pan_zoom', self.tr('Rectangle zoom'), self._setPanZoom, toggle=True)
+            self._addTool('pan_zoom', self.tr('Rectangle zoom'), self._setPanZoom, toggle=True,
+                          description=self.tr('Drag a rectangle to zoom; turn off to pan'))
             view.sigStateChanged.connect(self._syncPanZoomButton)
             self._syncPanZoomButton(view)
-        self._addTool('crosshair', self.tr('Crosshair'), self._setCrosshairEnabled, toggle=True)
+        self._addTool('crosshair', self.tr('Crosshair'), self._setCrosshairEnabled, toggle=True,
+                      description=self.tr('Show the coordinates under the mouse pointer'))
         self._measurementAction = self._addTool(
-            'measure', self.tr('Measure A/B'), self._setMeasurementEnabled, toggle=True)
+            'measure', self.tr('Measure A/B'), self._setMeasurementEnabled, toggle=True,
+            description=self.tr('Movable cursors with differences between A and B'))
         self._plotResults = _PlotRegionStats(plot, host)
         view.geometryChanged.connect(self._plotResults.place)
         self._regionStatsAction = self._addTool(
-            'region', self.tr('X statistics'), self._plotResults.setSelectionEnabled, toggle=True)
+            'region', self.tr('X statistics'), self._plotResults.setSelectionEnabled, toggle=True,
+            description=self.tr('Statistics of the original samples in a draggable X interval'))
         self._regionStatsAction.toggled.connect(self._updateResultsAvailability)
         self._regionStatsAction.toggled.connect(self._plotResults.refreshRegion)
-        self._resultsAction = self._addTool('results', self.tr('Results'), self._showResults, toggle=True)
+        self._resultsAction = self._addTool('results', self.tr('Results'), self._showResults, toggle=True,
+                                            description=self.tr('Show or hide the measurement results'))
         self._resultsAction.setEnabled(False)
         if 'curves' in tools:
             action = self._addTool('curves', self.tr('Measurement curves'), None)
@@ -175,6 +250,9 @@ class _PlotTools(QtCore.QObject):
             action.setMenu(self._curveMenu)
         self._addTool('export', self.tr('Export...'), self._exportPlot)
         self._crosshairReadout = _CrosshairReadout(self)
+        self._cursorInputs = _CursorInputs(self)
+        self._cursorInputs.setVisible(False)
+        self._cursorInputSource = None
         if 'sample_rate' in tools:
             self._sampleRateReadout = _SampleRateReadout(self)
             self._sampleRateReadout.setRate(None)
@@ -189,15 +267,25 @@ class _PlotTools(QtCore.QObject):
         plot._sigMeasurementCurvesChanged.connect(self._curveListChanged)
         for toggle in self._measurementModeControls():
             toggle.toggled.connect(self._queueMeasurements)
+        plot.ctrl.logXCheck.toggled.connect(self._logXToggled)
+        plot.ctrl.logYCheck.toggled.connect(self._logYToggled)
 
-    def _addTool(self, name, label, slot, *, toggle=False):
+    def _addTool(self, name, label, slot, *, toggle=False, description=None):
         action = QtGui.QAction(label, self)
         self._toolActions[name] = action
         action.setCheckable(toggle)
         if slot is not None:
             (action.toggled if toggle else action.triggered).connect(slot)
-        action.setToolTip(label)
+        tooltip = label
+        if name in _TOOL_SHORTCUTS:
+            action.setShortcut(QtGui.QKeySequence(_TOOL_SHORTCUTS[name]))
+            action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            tooltip = f'{label} ({action.shortcut().toString(QtGui.QKeySequence.SequenceFormat.NativeText)})'
+        if description:
+            tooltip = f'{tooltip}\n{description}'
+        action.setToolTip(tooltip)
         return action
+
 
     def attachToolbar(self, toolbar, tools):
         extras = []
@@ -224,7 +312,15 @@ class _PlotTools(QtCore.QObject):
         for name in themes:
             if name in tools:
                 self._installAction(toolbar, name)
+        if 'measure' in tools:
+            # Added after the other actions, next to Measure A/B, so the readout keeps the first label.
+            actions = toolbar.actions()
+            toolbar.insertAction(actions[actions.index(self._toolActions['measure']) + 1], self._cursorInputs)
         self._toolbars[toolbar] = extras
+        if toolbar is not self._localToolbar:
+            # Keyboard shortcuts follow the plot that owns the view's main toolbar.
+            host = self.parent()
+            host.addActions([self._toolActions[name] for name in _TOOL_SHORTCUTS if name in tools])
         self._styleToolbar(toolbar)
         toolbar.show()
 
@@ -245,6 +341,10 @@ class _PlotTools(QtCore.QObject):
             self._curveMenu.hide()
         for action in toolbar.actions():
             toolbar.removeAction(action)
+        if toolbar is not self._localToolbar and all(other is self._localToolbar for other in self._toolbars):
+            host = self.parent()
+            for name in _TOOL_SHORTCUTS.keys() & self._toolActions.keys():
+                host.removeAction(self._toolActions[name])
         for action in extras:
             action.deleteLater()
 
@@ -356,6 +456,8 @@ class _PlotTools(QtCore.QObject):
             view.sigStateChanged.disconnect(self._syncPanZoomButton)
         for toggle in self._measurementModeControls():
             toggle.toggled.disconnect(self._queueMeasurements)
+        plot.ctrl.logXCheck.toggled.disconnect(self._logXToggled)
+        plot.ctrl.logYCheck.toggled.disconnect(self._logYToggled)
         self._snapCurve = None
         self._plotResults.curves = None
         self._cursorSamples.clear()
@@ -484,9 +586,45 @@ class _PlotTools(QtCore.QObject):
         )
         readout.setRate(rate, tooltip=tooltip)
 
+    @QtCore.Slot(bool)
+    def _logXToggled(self, enabled):
+        region = self._plotResults._region
+        self._remapLogAxis(0, enabled, self._measurementLines[::2], region)
+        self._syncCursorInputs()
+
+    @QtCore.Slot(bool)
+    def _logYToggled(self, enabled):
+        self._remapLogAxis(1, enabled, self._measurementLines[1::2], None)
+
+    def _remapLogAxis(self, axis, enabled, lines, region):
+        """Keep cursors and the X interval on the same data values when log mode changes."""
+        def remap(value):
+            try:
+                value = math.log10(value) if enabled else 10.0 ** value
+            except (ValueError, OverflowError):
+                return None
+            return value if math.isfinite(value) else None
+
+        values = [remap(line.value()) for line in lines]
+        bounds = None if region is None else [remap(value) for value in region.getRegion()]
+        if None in values or (bounds is not None and None in bounds):
+            # Positions without a counterpart on the new scale move inside the data bounds.
+            lower, upper = self.plotItem.getViewBox().childrenBounds()[axis] or (None, None)
+            if lower is None or upper is None:
+                return
+            span = upper - lower
+            values = [lower + span * (index + 1) / 3 if value is None else value
+                      for index, value in enumerate(values)]
+            if bounds is not None and None in bounds:
+                bounds = (lower + span / 4, upper - span / 4)
+        for line, value in zip(lines, values):
+            line.setValue(value)
+        if bounds is not None:
+            region.setRegion(bounds)
+
     def _measurementModeControls(self):
         controls = self.plotItem.ctrl
-        return (controls.logXCheck, controls.logYCheck, controls.fftCheck,
+        return (controls.logXCheck, controls.logYCheck, controls.fftCheck, controls.subtractMeanCheck,
                 controls.derivativeCheck, controls.phasemapCheck)
 
     def _measurementCurves(self):
@@ -621,11 +759,18 @@ class _PlotTools(QtCore.QObject):
     def _samplesFor(self, curve):
         if not curve.isVisible() or not _curveCanMeasure(curve, self.plotItem.getViewBox()):
             return None
-        x, y = curve.getOriginalDataset()
         options = (*curve.opts['logMode'], curve.opts['stepMode'])
         samples = self._cursorSamples.get(curve)
+        generation = None
+        if isinstance(curve, StreamingPlotDataItem):
+            # Each streaming snapshot is a new copy, so compare buffer generations instead.
+            generation = curve.buffer.state().generation
+            if samples is not None and samples.generation == generation and samples.options == options:
+                return samples
+        x, y = curve.getOriginalDataset()
         if samples is None or samples.originalX is not x or samples.originalY is not y or samples.options != options:
             self._cursorSamples[curve] = samples = _CursorSamples(x, y, options)
+            samples.generation = generation
         return samples
 
     @QtCore.Slot(object)
@@ -690,14 +835,20 @@ class _PlotTools(QtCore.QObject):
                     view.addItem(line, ignoreBounds=True)
                     self._measurementLines.append(line)
                     line.sigPositionChanged.connect(self._updateMeasurementReadout)
+            for line in self._measurementLines[::2]:
+                line.sigPositionChanged.connect(self._syncCursorInputs)
             self._styleCursorLines()
             self._updateMeasurementReadout()
+            self._syncCursorInputs()
         else:
             for line in self._measurementLines:
                 line.sigPositionChanged.disconnect(self._updateMeasurementReadout)
                 view.removeItem(line)
+            for line in self._measurementLines[::2]:
+                line.sigPositionChanged.disconnect(self._syncCursorInputs)
             self._measurementLines.clear()
             self._plotResults.setCursorText('')
+        self._cursorInputs.setVisible(enabled)
         self._updateResultsAvailability()
 
     def _styleCursorLines(self):
@@ -780,6 +931,9 @@ class _PlotTools(QtCore.QObject):
                 if curve not in selected or not curve.isVisible():
                     continue
                 name = curve.name() or self.tr('Curve {index}').format(index=index)
+                if y_axis.logMode:
+                    # Curve rows interpolate original data values, not log10 view coordinates.
+                    name = self.tr('{name} (data values)').format(name=name)
                 samples = self._samplesFor(curve)
                 a, b = (tuple(samples.interpolate(x) for x in (ax, bx)) if samples is not None
                         else (None, None))
@@ -790,6 +944,35 @@ class _PlotTools(QtCore.QObject):
                     else f'{label} : {self.tr("unavailable")}' for label, value in rows
                 )]))
         self._plotResults.setCursorText('\n\n'.join(sections))
+
+    @QtCore.Slot()
+    def _syncCursorInputs(self):
+        """Show the A and B line positions in X data units."""
+        lines = self._measurementLines[::2]
+        if not lines or self.plotItem is None:
+            return
+        axis = self.plotItem.getAxis('bottom')
+        for edit in self._cursorInputs.lineEdits():
+            if edit.hasFocus() and edit.isModified():
+                continue  # keep the text the user is typing
+            value = lines[edit.cursorIndex].value()
+            edit.setText(formatCursorValue(_pow10(value) if axis.logMode else value, axis.labelUnits or ''))
+            edit.setCursorPosition(0)
+
+    @QtCore.Slot()
+    def _applyCursorInput(self):
+        edit = self.sender()
+        lines = self._measurementLines[::2]
+        if lines and isinstance(edit, QtWidgets.QLineEdit) and edit.isModified():
+            axis = self.plotItem.getAxis('bottom')
+            value = parseCursorValue(edit.text(), axis.labelUnits or '')
+            if value is not None and axis.logMode:
+                # A log axis positions the line at log10 of the data value.
+                value = math.log10(value) if value > 0 else None
+            edit.setModified(False)
+            if value is not None:
+                lines[edit.cursorIndex].setValue(value)
+        self._syncCursorInputs()  # show the applied, possibly snapped value or revert invalid text
 
     @QtCore.Slot(bool)
     def _setCrosshairEnabled(self, enabled):
@@ -851,8 +1034,13 @@ class _PlotTools(QtCore.QObject):
         horizontal.setValue(y)
         vertical.show()
         horizontal.show()
+        units = []
+        for side in ('bottom', 'left'):
+            axis = self.plotItem.getAxis(side)
+            # Log axes show log10 coordinates, which have no unit.
+            units.append(f' {axis.labelUnits}' if axis.labelUnits and not axis.logMode else '')
         self._crosshairReadout.setText(
-            self.tr('X: {x:.6g}  Y: {y:.6g}').format(x=x, y=y)
+            self.tr('X: {x:.6g}{xUnit}  Y: {y:.6g}{yUnit}').format(x=x, y=y, xUnit=units[0], yUnit=units[1])
         )
 
     def renderResults(self, painter, target, source):
@@ -864,7 +1052,6 @@ class _PlotTools(QtCore.QObject):
         if not invertible:
             return
         scale = min(target.width() / source.width(), target.height() / source.height())
-        offset = results.pos() - host.viewport().pos()
         painter.save()
         try:
             painter.setClipRect(target)
@@ -872,9 +1059,16 @@ class _PlotTools(QtCore.QObject):
             painter.scale(scale, scale)
             painter.translate(-source.x(), -source.y())
             painter.setTransform(transform, True)
-            results.render(painter, offset)
+            results.renderForExport(painter, host.viewport().pos())
         finally:
             painter.restore()
+
+
+def _pow10(value):
+    try:
+        return 10.0 ** value
+    except OverflowError:
+        return math.inf
 
 
 def placeTopToolbar(host, toolbar):

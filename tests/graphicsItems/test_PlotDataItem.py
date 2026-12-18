@@ -421,3 +421,44 @@ def test_dataBounds_curve_and_scatter():
     assert item.dataBounds(0)[1] == 10
 
     w.close()
+
+
+@pytest.mark.parametrize('method', ['subsample', 'mean', 'peak'])
+@pytest.mark.parametrize('center', [False, True])
+def test_reduction_bins_follow_absolute_sample_index(method, center):
+    from pyqtgraph.graphicsItems._plotDownsampling import reducePlotData
+
+    rng = np.random.default_rng(3)
+    y = rng.normal(size=500)
+    x = np.arange(len(y) + center, dtype=float)
+    step = 'center' if center else None
+    full_x, full_y, _ = reducePlotData(x, y, 7, method, step, 'all', None, True, True)
+    for start in (1, 6, 7, 30):
+        # A window starting at another sample keeps the bins of the full reduction.
+        part_x, part_y, _ = reducePlotData(x[start:], y[start:], 7, method, step, 'all', None, True, True, start)
+        edge = -(-start // 7) * 7  # first absolute bin edge in the window
+        keep_full, keep_part = full_x[:len(full_y)] >= edge, part_x[:len(part_y)] >= edge
+        np.testing.assert_array_equal(part_x[:len(part_y)][keep_part], full_x[:len(full_y)][keep_full])
+        np.testing.assert_array_equal(part_y[keep_part], full_y[keep_full])
+        if method == 'peak':
+            assert part_y.min() == y[start:].min() and part_y.max() == y[start:].max()
+    # Without an offset, reduction is unchanged.
+    np.testing.assert_array_equal(reducePlotData(x, y, 7, method, step, 'all', None, True, True, 0)[1], full_y)
+
+
+def test_peak_envelope_is_stable_while_panning_clipped_data():
+    w = pg.PlotWidget()
+    w.resize(400, 200)
+    w.disableAutoRange()
+    i = np.arange(200_000, dtype=float)
+    item = w.plot(i, np.sin(2 * np.pi * i / 20) + np.sin(i / 3e3))
+    item.setClipToView(True)
+    item.setDownsampling(auto=True, method='peak')
+    frames = []
+    for lo in (10_000, 11_234, 12_468):
+        w.setXRange(lo, lo + 50_000, padding=0)
+        x, y = item.getData()
+        frames.append({(px, py) for px, py in zip(x, y) if 13_000 < px < 59_000})
+    for first, second in zip(frames, frames[1:]):
+        assert len(first) > 100 and first == second
+    w.close()

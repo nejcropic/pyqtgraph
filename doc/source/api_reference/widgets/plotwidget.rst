@@ -52,6 +52,16 @@ cursor's vertical or horizontal line to position it. The cursors stay at
 their coordinates while panning or zooming. Toggle the button off and on
 to place a fresh pair within the current view.
 
+While the cursors are shown, the toolbar has **A** and **B** fields with the
+X position of each vertical cursor line. Type a value and press Enter or leave
+the field to move the cursor, for example ``2.5``, ``2,5`` or ``250 ms`` when the
+bottom axis has the unit ``s``. A unit is optional, an SI prefix needs the unit,
+and the cursor may be placed outside the visible range without changing the
+view. On a logarithmic X axis the fields show and accept data values, not
+log10 coordinates, and values that are not positive are rejected. A snapped
+cursor moves to the nearest sample. Invalid text restores the current position.
+Dragging a cursor updates its field unless the field is being edited.
+
 **X statistics** adds a draggable X interval.
 
 **Sample rate** can measure the rate from original X timestamps. Enable
@@ -94,27 +104,40 @@ or nanoseconds. Explicitly selected curves also show their A and B Y values
 and ΔY in original Y units. Each curve is evaluated at the cursor X positions
 independently. Between distinct sample X values, the readout interpolates
 linearly in data units using the neighboring valid samples. Invalid samples
-are skipped, including nonpositive coordinates on log axes. Outside the
-curve's X extent the reading is unavailable. Center-step data uses bin centers
+are skipped, including nonpositive coordinates on log axes, and a cursor in a
+gap left by invalid samples reads unavailable. Outside the
+curve's X extent the reading is unavailable. On a logarithmic Y axis, the
+curve rows are labeled *data values* because they use original Y units. Center-step data uses bin centers
 in view coordinates.
 
 For the selected interval, the readout shows count, minimum, maximum,
-mean, peak-to-peak, RMS and population standard deviation for each selected,
-visible curve. The default selection includes all visible
+mean, peak-to-peak, RMS, population standard deviation and the X positions of
+the first minimum and maximum for each selected, visible curve. Non-finite
+samples in the interval are excluded and their number is shown. The default selection includes all visible
 :class:`~pyqtgraph.PlotDataItem`. The interval includes both endpoints and
 counts finite original samples, including samples omitted by display
 downsampling. Center-step samples are selected by the center of each bin
 in the view. On a logarithmic X axis the selection is in log10 coordinates.
-Reported Y values use the original data units. Curves with FFT, derivative,
-phase-map or custom item transformations are marked unavailable.
+Reported X and Y values use the original data units. Curves with FFT,
+subtract-mean, derivative, phase-map or custom item transformations are marked
+unavailable. When log mode is switched, the A/B cursors and the interval keep
+their data values. Positions with no counterpart on the new scale, such as
+nonpositive X on a log axis, move inside the data bounds.
 Region statistics refresh when the overlay opens, a region drag finishes,
 or the measured data or selection changes while the readout is open.
+
+Keyboard shortcuts act on the plot whose view has focus: **F** Fit to data,
+**Z** Rectangle zoom, **C** Crosshair, **M** Measure A/B, **R** X statistics
+and **T** Results. Tooltips list them. In a
+:class:`~pyqtgraph.GraphicsLayoutWidget`, they follow the plot targeted by the
+shared toolbar. The crosshair readout shows axis label units on linear axes.
 
 **Export...** opens the export dialog with the current plot selected.
 Image and SVG exports include visible plot graphics, including cursor lines
 and the region, and exclude the toolbar. In the image exporter, enable
 **Include measurement results** to include the visible floating readout in
-the image or clipboard copy. SVG exports omit the floating readout. CSV and
+the image or clipboard copy. The exported readout is not limited to half the
+plot height and has no scrollbar. SVG exports omit the floating readout. CSV and
 other data exporters use their usual plot data.
 
 .. autoclass:: pyqtgraph.PlotWidget

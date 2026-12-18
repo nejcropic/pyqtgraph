@@ -9,8 +9,8 @@ It uses the `pyqtgraph` package name. The examples below use the `develop` branc
 | --- | --- |
 | Streaming | A thread-safe, fixed-capacity X/Y ring, a viewport-aware streaming curve, and an optional refresh timer per widget or graphics layout. |
 | Plot appearance | Local light, dark, and system themes for `PlotWidget`, with themed axes, grid, legend, and controls. Call `setTheme()` to switch at runtime. |
-| Navigation | An optional toolbar with Fit to data, a Pan / Rectangle zoom toggle, and a crosshair with a coordinate readout. The zoom toggle follows the ViewBox context menu. |
-| Measurements | Movable A/B cursors, optional snapping to original samples, curve selection, and a draggable X interval. A floating readout shows cursor differences and interval statistics. |
+| Navigation | An optional toolbar with Fit to data, a Pan / Rectangle zoom toggle, and a crosshair with a coordinate readout in axis units. The zoom toggle follows the ViewBox context menu. Keyboard shortcuts F, Z, C, M, R and T act on the focused plot. |
+| Measurements | Movable A/B cursors, optional snapping to original samples, curve selection, and a draggable X interval. A floating readout shows cursor differences and interval statistics, including the X positions of the extrema. |
 | Export | The toolbar opens the existing export dialog. Image export can also include the floating measurement results. CSV export can read the original retained streaming samples. |
 | Parameter editing | `ParameterTree` supports local light and dark themes for the tree, column headers, and editors. |
 | Plotting internals | Less copying and repeated work when preparing visible data, with fixes for center-step clipping and for preserving extrema, steps, and gaps during reduction. |
@@ -53,7 +53,7 @@ plot.show()
 pg.exec()
 ```
 
-Use **Measure A/B** and **Results** for the cursor coordinates and differences. Use **X statistics** to select an interval. The results count finite original samples in that interval, including samples omitted from the drawing by downsampling. Statistics include minimum, maximum, mean, peak-to-peak, RMS, and population standard deviation. The readout shows logarithmic axis coordinates in log10 units. See the [PlotWidget API reference](source/api_reference/widgets/plotwidget.rst) for the rules on units, interpolation, invalid samples, and export.
+Use **Measure A/B** and **Results** for the cursor coordinates and differences. Type an exact X position, such as `2.5` or `250 ms`, in the toolbar's **A** and **B** fields. Use **X statistics** to select an interval. The results count finite original samples in that interval, including samples omitted from the drawing by downsampling. Statistics include minimum, maximum, mean, peak-to-peak, RMS, population standard deviation, and the X positions of the minimum and maximum. Non-finite samples are excluded and counted. The readout shows logarithmic axis coordinates in log10 units. See the [PlotWidget API reference](source/api_reference/widgets/plotwidget.rst) for the rules on units, interpolation, invalid samples, and export.
 
 For a standard set of controls, pass `toolbar=True`. Pass an iterable of action names to choose the controls. The `curves` and `system` actions are optional additions to the default set.
 
@@ -85,11 +85,11 @@ pg.exec()
 
 The example seeds the buffer with two seconds of data. For live acquisition, give the producer only `buffer` and call `buffer.extend(x_batch, y_batch)` as batches arrive. Keep both arrays stable until `extend()` returns. Batches must contain equally sized, one-dimensional real arrays, and X must be finite and nondecreasing across batches. Older samples expire as the buffer fills.
 
-Create the plot, control its timers, and update the viewport on the Qt GUI thread. Set the X range when you want the view to follow incoming data. Call `curve.refresh()` on that thread for a manual update. Use `pauseStreaming()` and `resumeStreaming()` to suspend and resume the timer, or `stopStreaming()` and `startStreaming()` to stop and restart it. Acquisition can continue while the timer is paused or stopped.
+Create the plot, control its timers, and update the viewport on the Qt GUI thread. Set the X range when you want the view to follow incoming data. Call `curve.refresh()` on that thread for a manual update. The timer skips refreshes while a displayed widget is hidden, for example in an inactive tab. Use `pauseStreaming()` and `resumeStreaming()` to suspend and resume the timer, or `stopStreaming()` and `startStreaming()` to stop and restart it. Acquisition can continue while the timer is paused or stopped.
 
 To measure sample timing, add `sample_rate` to a custom toolbar and call `plot.setSampleRateSource(curve, secondsPerUnit=1)` on the GUI thread for X timestamps in seconds. The label shows the live rate from the median interval and the tooltip shows the interval range. To measure throughput when timestamps are unavailable, pass `curve.buffer` in place of `curve` and omit `secondsPerUnit`. In that mode, **Incoming** counts received samples per second, including samples that have already expired from the buffer.
 
-`curve.getOriginalDataset()` copies the retained X/Y history. `curve.getData()` returns the displayed, potentially reduced arrays. `buffer.state()` reports the generation and retained and expired sample counts. History uses 16 bytes per sample slot, plus display and snapshot memory. Fixed-X clipping can limit copies to the visible window and nearby samples. Log X, auto-ranging, and some transforms can require full-history copies. Streaming curves use uniform symbol styles and paired X/Y samples. See the [streaming API reference](source/api_reference/streaming.rst) for details.
+`curve.getOriginalDataset()` copies the retained X/Y history. `curve.getData()` returns the displayed, potentially reduced arrays. `buffer.state()` reports the generation and retained and expired sample counts. History uses 16 bytes per sample slot, plus display and snapshot memory. Fixed-X clipping limits copies to the visible window and nearby samples, also on a log X axis and with `connect='pairs'`. Downsampling bins follow the absolute sample index, so the envelope stays stable while the view scrolls. X auto-ranging and some transforms, such as FFT, can require full-history copies. Streaming curves use uniform symbol styles and paired X/Y samples. See the [streaming API reference](source/api_reference/streaming.rst) for details.
 
 ## Theme a ParameterTree
 

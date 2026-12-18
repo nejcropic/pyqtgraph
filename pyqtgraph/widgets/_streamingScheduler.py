@@ -9,6 +9,11 @@ from ..Qt import QtCore
 class _StreamingScheduler:
     _streamingTimer = None
     _streamingPaused = False
+    _streamingWasShown = False
+
+    def showEvent(self, event):
+        self._streamingWasShown = True
+        super().showEvent(event)
 
     def _checkStreamingThread(self):
         if QtCore.QThread.currentThread() != self.thread():
@@ -18,7 +23,8 @@ class _StreamingScheduler:
         """Start or restart automatic refresh for the widget's streaming curves.
 
         The cadence is rounded to milliseconds. Curves keep accepting batches
-        independently of the timer.
+        independently of the timer. Ticks are skipped while a view that has been
+        displayed is hidden, for example in an inactive tab.
         """
         self._checkStreamingThread()
         if self.closed:
@@ -58,6 +64,10 @@ class _StreamingScheduler:
 
     @QtCore.Slot()
     def _refreshStreamingCurves(self):
+        if not self.isVisible() and self._streamingWasShown:
+            # A view hidden after display (e.g. an inactive tab) catches up when shown again.
+            # Views never shown, such as offscreen export scripts, keep refreshing.
+            return
         for plot in self._streamingPlots():
             for item in plot.listDataItems():
                 if not self._streamingTimer.isActive():

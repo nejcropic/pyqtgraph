@@ -1,6 +1,7 @@
 """Viewport-aware plotting of a bounded acquisition history."""
 
 from bisect import bisect_left, bisect_right
+import math
 
 import numpy as np
 
@@ -9,6 +10,14 @@ from ..Qt import QtCore
 from ..streaming import StreamingBuffer
 
 __all__ = ['StreamingPlotDataItem']
+
+
+def _pow10(value):
+    """Map a log10 view coordinate to data units, saturating instead of overflowing."""
+    try:
+        return 10.0 ** value
+    except OverflowError:
+        return math.inf
 
 
 class StreamingPlotDataItem(PlotDataItem):
@@ -35,6 +44,7 @@ class StreamingPlotDataItem(PlotDataItem):
         self._streamBuffer = StreamingBuffer(capacity, ordered=True)
         self._displayedGeneration = None
         self._windowKey = None
+        self._windowStart = 0
         self._streamInitialized = False
         super().__init__(**style)
         self._streamInitialized = True
@@ -101,11 +111,22 @@ class StreamingPlotDataItem(PlotDataItem):
         if not (self.curve.isVisible() or self.scatter.isVisible()):
             return None, None
         log_x, log_y = self.opts['logMode']
-        if ax == 0 and frac >= 1 and orthoRange is None and not log_x:
-            x = self.buffer._xBounds()
-            return self.curve._dataBoundsForData(x, x, ax, frac, orthoRange)
-        elif ax == 1 and orthoRange is not None and not log_x:
-            x, y = self.buffer.snapshotWindow(*orthoRange, padding=0)[0]
+        if frac >= 1 and orthoRange is None:
+            # Full-history bounds come from the ring without a copy, also on log axes.
+            if ax == 0:
+                x = self.buffer._xBounds(positive=log_x)
+                if log_x and x.size:
+                    x = np.log10(x)
+                return self.curve._dataBoundsForData(x, x, ax, frac, orthoRange)
+            low, high = self.buffer._yBounds(positive=log_y)
+            if log_y and low is not None:
+                low, high = math.log10(low), math.log10(high)
+            return low, high
+        elif ax == 1 and orthoRange is not None:
+            lower, upper = orthoRange
+            if log_x:
+                lower, upper = _pow10(lower), _pow10(upper)
+            x, y = self.buffer.snapshotWindow(lower, upper, padding=0)[0]
         elif (self._dataset is not None
               and (state := self.buffer.state()).generation == self._displayedGeneration
               and self._dataset.x.size == state.retained):
@@ -123,14 +144,23 @@ class StreamingPlotDataItem(PlotDataItem):
     def _window(self):
         view = self.getViewBox()
         if (not self.opts['clipToView'] or not hasattr(view, 'autoRangeEnabled') or view.autoRangeEnabled()[0]
-                or self.opts['logMode'][0] or self._fullMapping() or self.opts['connect'] == 'pairs'):
+                or self._fullMapping()):
             return None
         rect = view.viewRect()
+        left, right = rect.left(), rect.right()
+        if self.opts['logMode'][0]:
+            # Ordered, finite x lets a log view select its raw window directly.
+            left, right = _pow10(left), _pow10(right)
         ds = self.opts['downsample']
         padding = max(1, ds) if isinstance(ds, int) else 1
         target = view.width() * self.opts['autoDownsampleFactor'] if self.opts['autoDownsample'] else 0
+        connect = self.opts['connect']
+        pairs = isinstance(connect, str) and connect == 'pairs'
         # Keep the exact width used by auto-downsampling for comparisons after a pan.
-        return rect.left(), rect.right(), padding, target, rect.width()
+        return left, right, padding, target, rect.width(), pairs
+
+    def _sampleIndexOffset(self):
+        return 0 if self.opts['fftMode'] else self._windowStart
 
     def _clipDisplayInput(self):
         return (self._windowKey is None and super()._clipDisplayInput()
@@ -154,11 +184,20 @@ class StreamingPlotDataItem(PlotDataItem):
         dataset = self._dataset
         if key is None:
             (x, y), state = self.buffer.snapshotWithState()
+            left = 0
         else:
             cached = None if dataset is None else (self._displayedGeneration, dataset.x, dataset.y)
-            (x, y), state = self.buffer._snapshotWindow(*key[:4], previous=cached)
-        previous = (self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay)
+            (x, y), state, left = self.buffer._snapshotWindow(
+                *key[:4], previous=cached, align=2 if key[5] else 1)
+            if self.opts['logMode'][0] and x.size and x[0] <= 0:
+                # Padding must not reach the nonpositive prefix, which has no log coordinate.
+                first = int(x.searchsorted(0.0, 'right'))
+                first += first % 2 if key[5] else 0
+                x, y, left = x[first:], y[first:], left + first
+        previous = (self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay, self._windowStart)
         self._windowKey = key
+        # Absolute sample index of x[0], counted since the last buffer clear.
+        self._windowStart = state.expired + left
         if dataset is None or x is not dataset.x:
             self._dataset = PlotDataset(x, y, xAllFinite=True) if x.size else None
             self._datasetMapped = None
@@ -169,7 +208,8 @@ class StreamingPlotDataItem(PlotDataItem):
                 self.scatter.clear()
             super().updateItems(styleUpdate)
         except Exception:
-            self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay = previous
+            (self._windowKey, self._dataset, self._datasetMapped, self._datasetDisplay,
+             self._windowStart) = previous
             raise
         self._displayedGeneration = state.generation
         return True

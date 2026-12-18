@@ -1452,6 +1452,10 @@ class PlotDataItem(GraphicsObject):
     def _clipDisplayInput(self):
         return self.opts['clipToView']
 
+    def _sampleIndexOffset(self):
+        # Absolute sample index of the first mapped sample; fixes downsampling bin edges.
+        return 0
+
     def _clipDisplayRange(self, x, left, right, sample_count, padding):
         return (
             bisect.bisect_left(x, left, hi=sample_count) - padding,
@@ -1570,6 +1574,7 @@ class PlotDataItem(GraphicsObject):
             # downsampling is expensive; delay until after clipping.
 
         connect = self.opts['connect'] if isinstance(self.opts['connect'], np.ndarray) else None
+        first_sample = self._sampleIndexOffset()
         if self._clipDisplayInput():
             if view is None or view.autoRangeEnabled()[0]:
                 pass  # no ViewBox to clip to, or view will autoscale to data range.
@@ -1597,6 +1602,7 @@ class PlotDataItem(GraphicsObject):
                         x1 = min(sample_count, x1 + x1 % 2)
                     x = x[x0:x1 + extra_edge]
                     y = y[x0:x1]
+                    first_sample += x0
                     if connect is not None:
                         connect = connect[x0:x1]
 
@@ -1643,6 +1649,7 @@ class PlotDataItem(GraphicsObject):
                 x, y, connect = reducePlotData(
                     x, y, ds, self.opts['downsampleMethod'], self.opts['stepMode'],
                     self.opts['connect'], connect, xAllFinite or x_checked_finite, yAllFinite,
+                    first_sample,
                 )
             if clip_limits is not None:
                 clipped = fn.clip_array(y, *clip_limits)

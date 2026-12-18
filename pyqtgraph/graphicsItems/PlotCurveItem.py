@@ -636,7 +636,7 @@ class PlotCurveItem(GraphicsObject):
             expanded[1::2] = connect
             if baseline is not None:
                 expanded = np.r_[True, expanded, True]
-                expanded[-3] = True
+                expanded[-2] = True  # always draw the final drop to the baseline
             return expanded
         return connect
 

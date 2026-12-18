@@ -3,10 +3,21 @@
 import numpy as np
 
 
-def _reduceRun(x, y, factor, method, center):
-    """Reduce one connected finite run, including its incomplete final bin."""
+def _reduceRun(x, y, factor, method, center, offset=0):
+    """Reduce one connected finite run, including incomplete first and last bins.
+
+    Bins start at multiples of `factor` in absolute sample index, where `offset`
+    is the absolute index of ``y[0]``. Fixed bin edges keep the reduced curve
+    unchanged when a window over the same samples starts at another index.
+    """
     if len(y) <= 1:
         return x, y
+    head = -offset % factor
+    if 0 < head < len(y):
+        # Reduce the partial bin before the first absolute bin edge on its own.
+        first_x, first_y = _reduceRun(x[:head + center], y[:head], factor, method, center)
+        rest_x, rest_y = _reduceRun(x[head:], y[head:], factor, method, center)
+        return np.r_[first_x[:len(first_x) - center], rest_x], np.r_[first_y, rest_y]
     starts = np.arange(0, len(y), factor)
     if method == 'subsample':
         return (x[::factor] if not center else np.r_[x[starts], x[-1]]), y[::factor]
@@ -43,15 +54,18 @@ def _reduceRun(x, y, factor, method, center):
     return x[selected], values
 
 
-def reducePlotData(x, y, factor, method, step, mode, connect, x_finite, y_finite):
-    """Reduce bins within each connected run and preserve breaks between runs."""
+def reducePlotData(x, y, factor, method, step, mode, connect, x_finite, y_finite, offset=0):
+    """Reduce bins within each connected run and preserve breaks between runs.
+
+    `offset` is the absolute sample index of ``y[0]`` and fixes the bin edges.
+    """
     if (isinstance(mode, str) and mode == 'pairs') or not len(y):
         return x, y, connect
     if method not in ('subsample', 'mean', 'peak'):
         return x, y, connect
     center = step == 'center'
     if isinstance(mode, str) and mode == 'all' and method == 'subsample':
-        return (*_reduceRun(x, y, factor, method, center), connect)
+        return (*_reduceRun(x, y, factor, method, center, offset), connect)
     valid = True if x_finite else np.isfinite(x)
     if not y_finite:
         y_valid = np.isfinite(y)
@@ -63,7 +77,7 @@ def reducePlotData(x, y, factor, method, step, mode, connect, x_finite, y_finite
     all_valid = np.all(valid)
     connected = connect is None or np.all(connect[:-1])
     if all_valid and connected:
-        out_x, out_y = _reduceRun(x, y, factor, method, center)
+        out_x, out_y = _reduceRun(x, y, factor, method, center, offset)
         if connect is not None:
             last = connect[-1]
             connect = np.ones(len(out_y), dtype=bool)
@@ -87,7 +101,8 @@ def reducePlotData(x, y, factor, method, step, mode, connect, x_finite, y_finite
     chunks_x, chunks_y = [], []
     for begin, end in zip(starts, ends):
         if all_valid or valid[begin]:
-            out_x, out_y = _reduceRun(x[begin:end], y[begin:end], factor, method, False)
+            # Later runs start at fixed gaps; only the first run moves with a clip window.
+            out_x, out_y = _reduceRun(x[begin:end], y[begin:end], factor, method, False, 0 if begin else offset)
             chunks_x.append(out_x)
             chunks_y.append(out_y)
     if not chunks_y:

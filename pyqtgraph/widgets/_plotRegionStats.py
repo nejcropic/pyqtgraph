@@ -13,7 +13,7 @@ from .. import functions as fn
 def _curveCanMeasure(curve, view):
     transform, _ = curve.itemTransform(view.childGroup)
     return transform.isIdentity() and not any(
-        curve.opts[key] for key in ('fftMode', 'derivativeMode', 'phasemapMode')
+        curve.opts[key] for key in ('fftMode', 'subtractMeanMode', 'derivativeMode', 'phasemapMode')
     )
 
 
@@ -23,6 +23,8 @@ class _CursorSamples:
     def __init__(self, x, y, options):
         self.originalX, self.originalY = x, y
         self.options = options
+        self.generation = None
+        self.breaks = None
         log_x, log_y, step = options
         if x is None or not y.size:
             self.x = self.y = self.viewX = np.empty(0)
@@ -41,11 +43,15 @@ class _CursorSamples:
         valid &= np.isfinite(x)
         if log_x:
             valid &= x > 0
+        # breaks[i] marks dropped samples between retained samples i and i + 1.
+        self.breaks = None
         if not valid.all():
             x, y = x[valid], y[valid]
+            self.breaks = np.diff(np.flatnonzero(valid)) > 1
         if np.any(x[1:] < x[:-1]):
             order = np.argsort(x, kind='stable')
             x, y = x[order], y[order]
+            self.breaks = None  # unordered X has no sample-order gaps to honor
         self.x, self.y = x, y
         self.viewX = np.log10(x) if log_x else x
 
@@ -70,6 +76,8 @@ class _CursorSamples:
             return float(y[right])
         if not right:
             return None
+        if self.breaks is not None and self.breaks[right - 1]:
+            return None  # the curve has a gap here
         left = view_x.searchsorted(view_x[right - 1])
         value = 10 ** position if self.options[0] else position
         # Scale the difference when the endpoints straddle the float range.
@@ -97,6 +105,7 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         self.curves = None
         self._offset = None
         self._dragStart = None
+        self._exporting = False
         self.setProperty('plotResults', True)
         self.setReadOnly(True)
         self.setAccessibleName(self.tr('Measurement results'))
@@ -203,7 +212,8 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         }
         width = max(self._lineWidths.values()) + 30
         width = min(max(160, width), bounds.width())
-        height_limit = min(max(40, bounds.height() // 2), bounds.height())
+        # On screen the readout covers at most half the view; an export shows all text that fits.
+        height_limit = bounds.height() if self._exporting else min(max(40, bounds.height() // 2), bounds.height())
         line_height = metrics.lineSpacing()
         handle_height = self._handle.sizeHint().height()
         height = min(height_limit, handle_height + max(1, len(lines)) * line_height + 10)
@@ -220,6 +230,22 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         if self._handle.geometry() != handle:
             self._handle.setGeometry(handle)
 
+    def renderForExport(self, painter, viewportPos):
+        """Render the readout with all text that fits in the view, without a scrollbar."""
+        scrollbar = self.verticalScrollBar()
+        scroll, policy = scrollbar.value(), self.verticalScrollBarPolicy()
+        self._exporting = True
+        try:
+            self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.place()
+            scrollbar.setValue(0)
+            self.render(painter, self.pos() - viewportPos)
+        finally:
+            self._exporting = False
+            self.setVerticalScrollBarPolicy(policy)
+            self.place()
+            scrollbar.setValue(scroll)
+
     @QtCore.Slot()
     def refreshRegion(self):
         if self.isHidden():
@@ -233,8 +259,9 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         lower, upper = self._region.getRegion()
         sections = [self.tr('X interval {lower:.6g} to {upper:.6g}').format(lower=lower, upper=upper)]
         view = self._plot.getViewBox()
-        for index, curve in enumerate(self._plot.listDataItems(), 1):
-            if not isinstance(curve, PlotDataItem) or not curve.isVisible():
+        curves = [item for item in self._plot.listDataItems() if isinstance(item, PlotDataItem)]
+        for index, curve in enumerate(curves, 1):
+            if not curve.isVisible():
                 continue
             if self.curves is not None and curve not in self.curves:
                 continue
@@ -255,7 +282,7 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
         log_x = curve.opts['logMode'][0]
         center = curve.opts['stepMode'] == 'center'
         if isinstance(curve, StreamingPlotDataItem) and not log_x:
-            (_, values), _ = curve.buffer.snapshotWindow(lower, upper, padding=0)
+            (positions, values), _ = curve.buffer.snapshotWindow(lower, upper, padding=0)
         else:
             x, y = curve.getOriginalDataset()
             if x is None:
@@ -263,30 +290,36 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
             if not (log_x or center) and self._canSliceRegion(curve, x):
                 start = x.searchsorted(lower, side='left')
                 end = x.searchsorted(upper, side='right')
-                values = y[start:end]
+                positions, values = x[start:end], y[start:end]
             else:
                 if log_x:
                     with np.errstate(divide='ignore', invalid='ignore'):
                         x = np.log10(x)
                 if center:
                     x = 0.5 * x[:-1] + 0.5 * x[1:]
-                values = y[np.isfinite(x) & (lower <= x) & (x <= upper)]
+                inside = np.isfinite(x) & (lower <= x) & (x <= upper)
+                positions, values = x[inside], y[inside]
+                if log_x:
+                    positions = 10 ** positions
         finite = np.isfinite(values)
+        skipped = 0
         if not finite.all():
-            values = values[finite]
+            skipped = int(values.size - np.count_nonzero(finite))
+            positions, values = positions[finite], values[finite]
         if not values.size:
-            return self.tr('n = 0')
+            return self.tr('n = 0') if not skipped else self.tr('n = 0 ({count} non-finite)').format(count=skipped)
         values = values.astype(np.float64, copy=False)
-        minimum, maximum = float(values.min()), float(values.max())
+        low, high = int(values.argmin()), int(values.argmax())
+        minimum, maximum = float(values[low]), float(values[high])
         scale = max(abs(minimum), abs(maximum)) or 1.0
         scaled = values / scale
         mean = float(scaled.mean())
         scaled -= mean
         np.square(scaled, out=scaled)
         std = math.sqrt(scaled.mean())
-        axis = self._plot.getAxis('left')
-        unit = f' {axis.labelUnits}' if axis.labelUnits else ''
-        stats = (
+        unit = self._axisUnit('left')
+        x_unit = self._axisUnit('bottom')
+        stats = [
             (self.tr('n'), str(values.size)),
             (self.tr('min'), f'{minimum:.6g}{unit}'),
             (self.tr('max'), f'{maximum:.6g}{unit}'),
@@ -294,9 +327,17 @@ class _PlotRegionStats(QtWidgets.QPlainTextEdit):
             (self.tr('mean'), f'{scale * mean:.6g}{unit}'),
             (self.tr('RMS'), f'{scale * math.hypot(mean, std):.6g}{unit}'),
             (self.tr('Std. dev.'), f'{scale * std:.6g}{unit}'),
-        )
+            (self.tr('X at min'), f'{float(positions[low]):.6g}{x_unit}'),
+            (self.tr('X at max'), f'{float(positions[high]):.6g}{x_unit}'),
+        ]
+        if skipped:
+            stats.append((self.tr('non-finite'), self.tr('{count} skipped').format(count=skipped)))
         width = max(len(label) for label, _ in stats)
         return '\n'.join(f'{label:<{width}} = {value}' for label, value in stats)
+
+    def _axisUnit(self, side):
+        units = self._plot.getAxis(side).labelUnits
+        return f' {units}' if units else ''
 
     def _canSliceRegion(self, curve, x):
         # Searching a contiguous float64 array with float bounds avoids a cast or copy.

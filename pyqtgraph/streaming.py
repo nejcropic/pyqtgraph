@@ -1,6 +1,5 @@
 """Bounded storage for streaming plots."""
 
-from bisect import bisect_left, bisect_right
 import math
 from operator import index
 from threading import Lock
@@ -123,11 +122,56 @@ class StreamingBuffer:
         with self._lock:
             return float(self._data[0, self._end - 1]) if self._size else None
 
-    def _xBounds(self):
+    def _xBounds(self, *, positive=False):
+        """Return the first and last retained x, or the first positive x when `positive`."""
         with self._lock:
             if not self._size:
                 return np.empty(0)
-            return self._data[0, [(self._end - self._size) % self.capacity, self._end - 1]]
+            start = (self._end - self._size) % self.capacity
+            first = start
+            if positive:
+                tail = min(self._size, self.capacity - start)
+                head = self._data[0, start:start + tail]
+                index = int(head.searchsorted(0.0, 'right'))
+                if index == tail:
+                    index += int(self._data[0, :self._size - tail].searchsorted(0.0, 'right'))
+                if index == self._size:
+                    return np.empty(0)
+                first = (start + index) % self.capacity
+            return self._data[0, [first, self._end - 1]]
+
+    def _yBounds(self, *, positive=False):
+        """Return the finite y range of retained samples without copying them.
+
+        With `positive`, only finite y > 0 count, as for a log axis.
+        """
+        lows, highs = [], []
+        with self._lock:
+            start = (self._end - self._size) % self.capacity
+            tail = min(self._size, self.capacity - start)
+            for part in (self._data[1, start:start + tail], self._data[1, :self._size - tail]):
+                if not part.size:
+                    continue
+                if positive:
+                    # The mask costs one byte per sample, against 16 for a snapshot.
+                    valid = (part > 0) & (part < math.inf)
+                    low = float(part.min(where=valid, initial=math.inf))
+                    if low < math.inf:
+                        lows.append(low)
+                        highs.append(float(part.max(where=valid, initial=-math.inf)))
+                    continue
+                # fmin/fmax skip NaN without the all-NaN warning of nanmin/nanmax.
+                low, high = float(np.fmin.reduce(part)), float(np.fmax.reduce(part))
+                if math.isinf(low) or math.isinf(high):
+                    part = part[np.isfinite(part)]
+                    if not part.size:
+                        continue
+                    low, high = float(part.min()), float(part.max())
+                elif math.isnan(low):
+                    continue
+                lows.append(low)
+                highs.append(high)
+        return (min(lows), max(highs)) if lows else (None, None)
 
     def snapshotWindow(self, lower, upper, *, padding=1):
         """Copy a closed x interval plus up to `padding` neighbors on each side.
@@ -139,9 +183,14 @@ class StreamingBuffer:
             raise ValueError('invalid x interval')
         if not self._ordered:
             raise ValueError('window snapshots require an ordered buffer')
-        return self._snapshotWindow(lower, upper, padding, None)
+        return self._snapshotWindow(lower, upper, padding, None)[:2]
 
-    def _snapshotWindow(self, lower, upper, padding, target, *, previous=None):
+    def _snapshotWindow(self, lower, upper, padding, target, *, previous=None, align=1):
+        """Return ``((x, y), state, left)``, where `left` indexes the retained samples.
+
+        With `align`, the window starts at a multiple of `align` and holds a
+        multiple of `align` samples where the retained samples allow it.
+        """
         with self._lock:
             size = self._size
             start = (self._end - size) % self.capacity
@@ -156,16 +205,19 @@ class StreamingBuffer:
                         padding = max(padding, int(factor))
             # Each physical segment is sorted, and every first-segment x is
             # less than or equal to every second-segment x.
-            left = bisect_left(first, lower) + bisect_left(second, lower)
-            right = bisect_right(first, upper) + bisect_right(second, upper)
+            left = int(first.searchsorted(lower, 'left') + second.searchsorted(lower, 'left'))
+            right = int(first.searchsorted(upper, 'right') + second.searchsorted(upper, 'right'))
             left = max(0, left - padding)
             right = min(size, right + padding)
+            if align > 1:
+                left -= left % align
+                right = min(size, right + (right - left) % align)
             # A caller's owned full snapshot also covers this selection.
             if left == 0 and right == size and previous is not None:
                 generation, x, y = previous
                 if generation == self._generation and x.size == size:
-                    return (x, y), self._state()
-            return self._copy((start + left) % self.capacity, right - left), self._state()
+                    return (x, y), self._state(), 0
+            return self._copy((start + left) % self.capacity, right - left), self._state(), left
 
     def _copy(self, start, size):
         tail = min(size, self.capacity - start)

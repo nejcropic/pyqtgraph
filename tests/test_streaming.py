@@ -280,7 +280,7 @@ def test_streaming_auto_range_reuses_current_full_snapshot(qtbot, monkeypatch):
     # Bounds still see the latest retained samples between GUI refreshes.
     curve.buffer.extend([4], [40])
     assert curve.dataBounds(1) == (20, 40)
-    assert len(calls) == 1
+    assert not calls  # the full-history y range is read from the ring without a copy
 
 
 @pytest.mark.parametrize('shared', [False, True], ids=['widgets', 'shared-layout'])
@@ -384,7 +384,7 @@ def test_streaming_reuses_full_window_on_pan_and_auto_range(qtbot, monkeypatch):
     widget.setXRange(6, 8, padding=0)
     np.testing.assert_array_equal(curve.getData(), [np.arange(5, 10)] * 2)
     assert curve.dataBounds(1) == (4, 11)
-    assert copied_sizes == [5, 8]
+    assert copied_sizes == [5]  # y bounds of the full history need no copy
 
     curve.buffer.extend([12], [20])
     assert curve.dataBounds(1) == (5, 20)
@@ -564,3 +564,143 @@ def test_region_statistics_read_only_requested_stream_interval(qtbot, monkeypatc
     stats = widget._plotResults._curveStats(curve, 10, 14)
     assert 'n ' in stats and '= 4' in stats
     assert '= 10' in stats and '= 14' in stats
+
+
+@pytest.mark.parametrize('shared', [False, True], ids=['widget', 'shared-layout'])
+def test_scheduler_skips_views_hidden_after_display(qtbot, shared):
+    import pyqtgraph as pg
+
+    widget = pg.GraphicsLayoutWidget() if shared else pg.PlotWidget()
+    qtbot.addWidget(widget)
+    plot = widget.addPlot() if shared else widget.getPlotItem()
+    curve = pg.StreamingPlotDataItem(8)
+    plot.addItem(curve)
+    buffer = curve.buffer
+    buffer.extend([0, 1], [0, 1])
+    widget.startStreaming(1)
+    timer = widget._streamingTimer
+    timer.timeout.emit()
+    assert curve.displayedGeneration == buffer.state().generation  # never shown: offscreen use
+    widget.show()
+    widget.hide()
+    buffer.extend([2], [2])
+    timer.timeout.emit()
+    assert curve.displayedGeneration == buffer.state().generation - 1
+    widget.show()
+    timer.timeout.emit()
+    assert curve.displayedGeneration == buffer.state().generation
+
+
+def test_streaming_y_bounds_skip_invalid_samples_across_wraparound():
+    from pyqtgraph.streaming import StreamingBuffer
+
+    ring = StreamingBuffer(5, ordered=True)
+    assert ring._yBounds() == (None, None)
+    ring.extend([0, 1, 2], [np.nan, np.nan, np.nan])
+    assert ring._yBounds() == (None, None)
+    ring.extend([3, 4, 5, 6], [np.inf, -3, 7, -np.inf])  # wraps around the ring
+    assert ring._yBounds() == (-3, 7)
+    x, y = ring.snapshot()
+    finite = y[np.isfinite(y)]
+    assert ring._yBounds() == (finite.min(), finite.max())
+
+
+def test_scrolling_peak_envelope_is_stable_across_wraparound(qtbot):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    widget.resize(400, 200)
+    widget.disableAutoRange()
+    curve = pg.StreamingPlotDataItem(30_000)
+    widget.addItem(curve)
+    curve.setClipToView(True)
+    curve.setDownsampling(auto=True, method='peak')
+
+    def samples(start, count):
+        i = np.arange(start, start + count, dtype=float)
+        return i, np.sin(2 * np.pi * i / 20) + np.sin(i / 700)
+
+    count, frames = 0, []
+    for batch in (30_000, 1234, 1234, 977, 1234):  # the ring wraps after the first frame
+        curve.buffer.extend(*samples(count, batch))
+        count += batch
+        widget.setXRange(count - 20_000, count, padding=0)
+        curve.refresh()
+        assert curve.displayedGeneration == curve.buffer.state().generation
+        x, y = curve.getData()
+        frames.append({(px, py) for px, py in zip(x, y) if count - 15_000 < px < count - 6_000})
+    assert curve.buffer.state().expired > 0
+    for first, second in zip(frames[1:], frames[2:]):
+        overlap = {point for point in first if point[0] > min(px for px, _ in second)}
+        assert len(overlap) > 100 and overlap <= second
+
+
+@pytest.mark.parametrize('mode', ['log', 'pairs'])
+def test_log_x_and_pairs_window_without_full_history_copies(qtbot, monkeypatch, mode):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    widget.disableAutoRange()
+    curve = pg.StreamingPlotDataItem(1000, connect='pairs' if mode == 'pairs' else 'all')
+    widget.addItem(curve)
+    curve.setClipToView(True)
+    x = np.arange(1, 1001, dtype=float)
+    curve.buffer.extend(x[:-1], np.arange(999.0))
+    if mode == 'log':
+        widget.setLogMode(x=True)
+        widget.setXRange(np.log10(400), np.log10(500), padding=0)
+    else:
+        widget.setXRange(400.5, 500.5, padding=0)
+    assert curve.refresh()
+    copy = curve.buffer._copy
+    copied = []
+    monkeypatch.setattr(curve.buffer, '_copy', lambda start, size: copied.append(size) or copy(start, size))
+    curve.buffer.extend([1000], [999])  # expires the oldest sample: pairs keep their retained order
+    assert curve.refresh()
+    assert copied and max(copied) < 200
+    assert curve.dataBounds(0) and curve.dataBounds(1) and max(copied) < 200
+    shown_x, shown_y = curve.getData()
+    retained_x, retained_y = curve.getOriginalDataset()
+    if mode == 'log':
+        np.testing.assert_allclose(10 ** shown_x, shown_y + 1)
+        assert shown_x[0] <= np.log10(400) and shown_x[-1] >= np.log10(500)
+    else:
+        start = int(np.flatnonzero(retained_x == shown_x[0])[0])
+        assert start % 2 == 0 and shown_x.size % 2 == 0  # same pairs as the full snapshot
+        np.testing.assert_array_equal(shown_x, retained_x[start:start + shown_x.size])
+        assert shown_x[0] <= 400.5 and shown_x[-1] >= 500.5
+
+
+def test_log_bounds_skip_nonpositive_samples_without_copies(qtbot, monkeypatch):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    curve = pg.StreamingPlotDataItem(6)
+    widget.addItem(curve)
+    curve.buffer.extend([-1, 0, 0.1, 1], [5, -2, 0, np.inf])
+    curve.buffer.extend([10, 100, 1000], [0.01, 100, np.nan])  # wraps around the ring
+    widget.setLogMode(x=True, y=True)
+    assert curve.refresh()
+    monkeypatch.setattr(curve.buffer, '_copy', lambda *args: pytest.fail('full-history copy'))
+    assert curve.dataBounds(0) == pytest.approx((-1, 3))
+    assert curve.dataBounds(1) == pytest.approx((-2, 2))
+    curve.buffer.clear()
+    curve.buffer.extend([-2, -1], [-3, -4])
+    assert curve.dataBounds(0) == (None, None) and curve.dataBounds(1) == (None, None)
+
+
+def test_log_x_orthogonal_bounds_use_a_raw_window(qtbot):
+    import pyqtgraph as pg
+
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    curve = pg.StreamingPlotDataItem(10)
+    widget.addItem(curve)
+    curve.buffer.extend([1, 10, 100, 1000], [4, 1, 9, 2])
+    widget.setLogMode(x=True)
+    assert curve.refresh()
+    assert curve.dataBounds(1, orthoRange=(0.5, 2.5)) == (1, 9)
+    assert curve.dataBounds(1, orthoRange=(400, 500)) == (None, None)

@@ -88,7 +88,7 @@ def test_plot_toolbar_buttons_show_icons_with_tooltips(qtbot, theme):
         button = toolbar.widgetForAction(action)
         assert not button.icon().isNull()
         assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
-        assert button.toolTip() == label
+        assert button.toolTip().split('\n')[0].removesuffix(f' ({action.shortcut().toString()})') == label
         assert button.accessibleName() == label
 
 
@@ -307,7 +307,8 @@ def test_x_statistics_uses_original_samples(qtbot):
                   for row in report.toPlainText().splitlines()[3:])
     assert 'Sensor' in report.toPlainText()
     assert values == {'n': '3', 'min': '1', 'max': '2', 'peak-to-peak': '1',
-                      'mean': '1.66667', 'RMS': '1.73205', 'Std. dev.': '0.471405'}
+                      'mean': '1.66667', 'RMS': '1.73205', 'Std. dev.': '0.471405',
+                      'X at min': '1', 'X at max': '2', 'non-finite': '1 skipped'}
     assert 'Hidden' not in report.toPlainText()
 
     curve.setData([0, 1, 2, 3, 4, 5], [100, 9, 9, 9, 9, 200])
@@ -410,8 +411,8 @@ def test_curve_menu_snaps_crosshair_and_interpolates_log_coordinates(qtbot):
     ax.setValue(0.5)
     bx.setValue(2.1)
     cursor = widget._plotResults.toPlainText()
-    assert 'Reference\nA Y :    6.32456\nB Y : unavailable' in cursor
-    assert 'Other\nA Y :    3.16228\nB Y : unavailable' in cursor
+    assert 'Reference (data values)\nA Y :    6.32456\nB Y : unavailable' in cursor
+    assert 'Other (data values)\nA Y :    3.16228\nB Y : unavailable' in cursor
 
 
 def test_region_data_refresh_is_deferred_while_dragging(qtbot):
@@ -576,3 +577,256 @@ def test_unselected_snap_curve_update_skips_region_stats(qtbot, monkeypatch):
     snap.setData([0, 2], [4, 6])
     qtbot.waitUntil(lambda: not widget._measurementTimer.isActive())
     assert widget._measurementLines[1].value() in (4, 6)
+
+
+def test_cursor_readout_does_not_interpolate_across_gaps(qtbot):
+    widget = pg.PlotWidget(toolbar=('measure', 'results'))
+    qtbot.addWidget(widget)
+    curve = widget.plot(np.arange(10.0), [0, 1, 2, np.nan, np.nan, np.nan, 6, 7, 8, 9], name='Gap')
+    widget.show()
+    widget.setMeasurementCurves([curve])
+    for name in ('measure', 'results'):
+        widget._toolActions[name].trigger()
+    ax, _, bx, _ = widget._measurementLines
+    ax.setValue(1.5)
+    bx.setValue(4.5)
+    cursor = widget._plotResults.toPlainText()
+    assert 'Gap\nA Y :        1.5\nB Y : unavailable' in cursor
+    bx.setValue(6.5)
+    assert 'B Y :        6.5' in widget._plotResults.toPlainText()
+
+
+def test_subtract_mean_curves_are_not_measured_on_raw_samples(qtbot):
+    widget = pg.PlotWidget(toolbar=('measure', 'region', 'results'))
+    qtbot.addWidget(widget)
+    curve = widget.plot([0, 1, 2], [10, 11, 12], name='Offset')
+    widget.show()
+    widget.setCursorSnapCurve(curve)
+    widget._toolActions['region'].trigger()
+    widget._plotResults._region.setRegion((0, 2))
+    widget._toolActions['results'].trigger()
+    assert 'mean         = 11' in widget._plotResults.toPlainText()
+    widget.getPlotItem().ctrl.subtractMeanCheck.setChecked(True)
+    widget._plotResults.refreshRegion()
+    assert 'Statistics unavailable' in widget._plotResults.toPlainText()
+    assert widget._samplesFor(curve) is None
+
+
+def test_streaming_cursor_samples_are_reused_until_new_data(qtbot):
+    widget = pg.PlotWidget(toolbar=('crosshair',))
+    qtbot.addWidget(widget)
+    curve = pg.StreamingPlotDataItem(100)
+    widget.addItem(curve)
+    curve.buffer.extend([0, 1, 2], [0, 1, 4])
+    samples = widget._samplesFor(curve)
+    assert widget._samplesFor(curve) is samples
+    curve.buffer.extend([3], [9])
+    updated = widget._samplesFor(curve)
+    assert updated is not samples and updated.nearest(3.2) == (3, 9)
+
+
+def test_unnamed_curves_use_the_same_number_in_all_readouts(qtbot):
+    widget = pg.PlotWidget(toolbar=('region', 'results'))
+    qtbot.addWidget(widget)
+    widget.addItem(pg.ScatterPlotItem([0, 1], [0, 1]))
+    widget.plot([0, 1, 2], [1, 1, 1])
+    widget.show()
+    widget._toolActions['region'].trigger()
+    widget._plotResults._region.setRegion((0, 2))
+    widget._toolActions['results'].trigger()
+    assert 'Curve 1\nn' in widget._plotResults.toPlainText()
+
+
+def test_cursors_and_interval_keep_data_values_when_log_mode_changes(qtbot):
+    widget = pg.PlotWidget(toolbar=('measure', 'region', 'results'))
+    qtbot.addWidget(widget)
+    widget.plot([1, 10, 100, 1000], [1, 10, 100, 1000])
+    widget.show()
+    widget.setRange(xRange=(0, 1000), yRange=(0, 1000), padding=0)
+    widget._toolActions['measure'].trigger()
+    widget._toolActions['region'].trigger()
+    ax, ay, bx, by = widget._measurementLines
+    region = widget._plotResults._region
+    ax.setValue(10)
+    ay.setValue(100)
+    bx.setValue(0)
+    region.setRegion((10, 100))
+    widget.setLogMode(x=True, y=True)
+    assert (ax.value(), ay.value()) == pytest.approx((1, 2))
+    assert 0 <= bx.value() <= 3  # nonpositive X moves inside the log data bounds
+    assert region.getRegion() == pytest.approx((1, 2))
+    widget.setLogMode(x=False, y=False)
+    assert (ax.value(), ay.value()) == pytest.approx((10, 100))
+    assert region.getRegion() == pytest.approx((10, 100))
+
+
+def test_toolbar_shortcuts_follow_the_focused_view(qtbot):
+    window = QtWidgets.QWidget()
+    qtbot.addWidget(window)
+    layout = QtWidgets.QHBoxLayout(window)
+    first, second = pg.PlotWidget(toolbar=True), pg.PlotWidget(toolbar=True)
+    for widget in (first, second):
+        widget.plot([0, 1, 2], [0, 1, 0])
+        layout.addWidget(widget)
+    window.show()
+    qtbot.waitExposed(window)
+    window.activateWindow()
+    second.setFocus()
+    qtbot.waitUntil(second.hasFocus)
+    qtbot.keyClick(second, QtCore.Qt.Key.Key_M)
+    assert second._toolActions['measure'].isChecked()
+    assert not first._toolActions['measure'].isChecked()
+    assert '(M)' in second._toolActions['measure'].toolTip()
+
+
+def test_layout_shortcuts_follow_the_active_plot(qtbot):
+    widget = pg.GraphicsLayoutWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    first, second = widget.addPlot(), widget.addPlot()
+    widget.show()
+    qtbot.waitExposed(widget)
+    widget.activateWindow()
+    widget.setFocus()
+    qtbot.waitUntil(widget.hasFocus)
+    widget.setActivePlot(second)
+    qtbot.keyClick(widget, QtCore.Qt.Key.Key_C)
+    assert second._plotTools._toolActions['crosshair'].isChecked()
+    assert not first._plotTools._toolActions['crosshair'].isChecked()
+
+
+def test_x_statistics_report_extremum_positions_and_skipped_samples(qtbot):
+    widget = pg.PlotWidget(toolbar=('region', 'results'), labels={'bottom': ('Time', 's')})
+    qtbot.addWidget(widget)
+    widget.plot([0, 1, 2, 3, 4], [5, np.nan, -2, np.inf, 9], name='Signal')
+    widget.plot([1, 10, 100], [3, 1, 2], name='Log')
+    widget.show()
+    widget._toolActions['region'].trigger()
+    widget._plotResults._region.setRegion((0, 4))
+    widget._toolActions['results'].trigger()
+    report = widget._plotResults.toPlainText()
+    assert 'X at min     = 2 s\nX at max     = 4 s\nnon-finite   = 2 skipped' in report
+    widget._plotResults._region.setRegion((1, 1))
+    assert 'Signal\nn = 0 (1 non-finite)' in widget._plotResults.toPlainText()
+    widget.setLogMode(x=True)
+    widget._plotResults._region.setRegion((0.5, 2.5))
+    assert 'X at min     = 10 s' in widget._plotResults.toPlainText()
+
+
+def test_crosshair_readout_shows_axis_units(qtbot):
+    widget = pg.PlotWidget(toolbar=('crosshair',), labels={'bottom': ('Time', 's'), 'left': ('Signal', 'V')})
+    qtbot.addWidget(widget)
+    widget.show()
+    widget.setRange(xRange=(0, 10), yRange=(0, 10), padding=0)
+    widget._toolActions['crosshair'].trigger()
+    view = widget.getViewBox()
+    widget.lastMousePos = widget.viewportTransform().map(view.mapViewToScene(QtCore.QPointF(2, 3)))
+    widget._updateCrosshair()
+    x, y = (line.value() for line in widget._crosshairLines)
+    assert widget._crosshairReadout._text == f'X: {x:.6g} s  Y: {y:.6g} V'
+
+
+def _cursor_edits(widget):
+    edits = widget._cursorInputs.lineEdits()
+    assert [edit.cursorIndex for edit in edits] == [0, 1]
+    return edits
+
+
+def _type(qtbot, edit, text):
+    edit.setFocus()
+    edit.selectAll()
+    qtbot.keyClicks(edit, text)
+    qtbot.keyClick(edit, QtCore.Qt.Key.Key_Return)
+
+
+@pytest.mark.parametrize(('text', 'units', 'value'), [
+    ('2.5', '', 2.5), ('2,5', '', 2.5), (' -1e-3 ', '', -1e-3), ('.5', 's', 0.5),
+    ('250 ms', 's', 0.25), ('250ms', 's', 0.25), ('3 µs', 's', 3e-6), ('3 us', 's', 3e-6),
+    ('1.5 s', 's', 1.5), ('0.1234567890123', 'V', 0.1234567890123),
+    ('abc', '', None), ('', 's', None), ('1 s', '', None), ('2 m', '', None), ('5 Hz', 's', None),
+    ('nan', '', None), ('inf', '', None), ('1e999', '', None), ('1,000.5', '', None),
+])
+def test_parse_cursor_value(text, units, value):
+    from pyqtgraph.widgets._plotTools import parseCursorValue
+
+    assert parseCursorValue(text, units) == value
+
+
+def test_cursor_value_text_round_trips():
+    from pyqtgraph.widgets._plotTools import formatCursorValue, parseCursorValue
+
+    cases = ((0.25, 's'), (-1.23456789012e-7, 's'), (1234.5678901, ''), (0, 'V'), (3e9, 'Hz'),
+             (1e30, 's'), (-2e-30, 's'))
+    for value, units in cases:
+        assert parseCursorValue(formatCursorValue(value, units), units) == pytest.approx(value, rel=1e-12)
+    assert formatCursorValue(0.25, 's') == '250 ms'
+
+
+def test_numeric_cursor_positions_follow_lines_units_and_log_axis(qtbot):
+    widget = pg.PlotWidget(toolbar=True, labels={'bottom': ('Time', 's')})
+    qtbot.addWidget(widget)
+    widget.plot([1, 10, 100, 1000], [1, 2, 3, 4])
+    widget.show()
+    qtbot.waitExposed(widget)
+    widget.setRange(xRange=(0, 1000), padding=0)
+    toolbar = widget.findChild(QtWidgets.QToolBar)
+    assert not widget._cursorInputs.isVisible()
+    widget._toolActions['measure'].trigger()
+    assert widget._cursorInputs.isVisible()
+    actions = toolbar.actions()
+    assert actions.index(widget._cursorInputs) == actions.index(widget._toolActions['measure']) + 1
+    edit_a, edit_b = _cursor_edits(widget)
+    ax, _, bx, _ = widget._measurementLines
+
+    ax.setValue(0.25)  # dragging updates the text
+    assert edit_a.text() == '250 ms'
+    _type(qtbot, edit_b, '1234.5678901')  # outside the view: no range change
+    assert bx.value() == 1234.5678901
+    assert widget.viewRange()[0] == [0, 1000]
+    assert edit_b.text() == '1.2345678901 ks'
+
+    widget.setLogMode(x=True)
+    assert ax.value() == pytest.approx(np.log10(0.25)) and edit_a.text() == '250 ms'
+    _type(qtbot, edit_a, '100 s')
+    assert ax.value() == pytest.approx(2) and edit_a.text() == '100 s'
+    _type(qtbot, edit_a, '-5')  # no log coordinate: the text reverts
+    assert ax.value() == pytest.approx(2) and edit_a.text() == '100 s'
+
+    widget._toolActions['measure'].trigger()
+    assert not widget._cursorInputs.isVisible()
+
+
+def test_numeric_cursor_entry_snaps_and_rejects_invalid_text(qtbot):
+    widget = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    curve = widget.plot([0, 1, 2, 3], [0, 10, 20, 30])
+    widget.show()
+    qtbot.waitExposed(widget)
+    widget.setCursorSnapCurve(curve)
+    widget._toolActions['measure'].trigger()
+    edit_a, _ = _cursor_edits(widget)
+    ax = widget._measurementLines[0]
+    _type(qtbot, edit_a, '2,2')
+    assert ax.value() == 2 and edit_a.text() == '2'  # snapped to the nearest sample
+    _type(qtbot, edit_a, 'abc')
+    assert ax.value() == 2 and edit_a.text() == '2'
+    ax.setValue(1)  # a drag while the field is not being edited updates it
+    assert edit_a.text() == '1'
+
+
+def test_numeric_cursor_entry_in_the_toolbar_overflow_menu(qtbot):
+    widget = pg.PlotWidget(toolbar=True, labels={'bottom': ('Time', 's')})
+    qtbot.addWidget(widget)
+    widget.plot([0, 10], [0, 1])
+    widget.resize(330, 300)
+    widget.show()
+    qtbot.waitExposed(widget)
+    widget._toolActions['measure'].trigger()
+    extension = widget._plotToolbar.findChild(QtWidgets.QToolButton, 'qt_toolbar_ext_button')
+    qtbot.waitUntil(extension.isVisible)
+    assert widget._cursorInputs in extension.menu().actions()
+    menu_widget = widget._cursorInputs.requestWidget(extension.menu())
+    menu_a = menu_widget.findChildren(QtWidgets.QLineEdit)[0]
+    _type(qtbot, menu_a, '7.5 s')
+    assert widget._measurementLines[0].value() == 7.5
+    assert all(edit.text() == '7.5 s' for edit in widget._cursorInputs.lineEdits() if edit.cursorIndex == 0)
+    widget._cursorInputs.releaseWidget(menu_widget)

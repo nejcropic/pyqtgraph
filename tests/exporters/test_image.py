@@ -69,3 +69,31 @@ def test_modern_plot_exports(qtbot, tmp_path, theme, background, cursor):
         assert image.pixelColor(0, 0) == with_results.pixelColor(0, 0)
         assert image.copy(offset.x(), offset.y(), overlay.width(), overlay.height()) != with_results.copy(
             offset.x(), offset.y(), overlay.width(), overlay.height())
+
+
+def test_exported_measurement_results_include_all_rows(qtbot):
+    widget = pg.PlotWidget(toolbar=True)
+    qtbot.addWidget(widget)
+    for index in range(4):
+        widget.plot([0, 1, 2], [index, index + 1, index], name=f'Curve {index}')
+    widget.resize(500, 420)
+    widget.show()
+    widget._toolActions['region'].trigger()
+    widget._toolActions['results'].trigger()
+    overlay = widget._plotResults
+    assert overlay.verticalScrollBar().maximum() > 0  # on screen the readout scrolls
+    screen_geometry = overlay.geometry()
+    rendered = []
+    render = overlay.render
+
+    def record(*args):
+        rendered.append((overlay.height(), overlay.verticalScrollBar().isVisible()))
+        return render(*args)
+
+    overlay.render = record
+    exporter = ImageExporter(widget.getPlotItem())
+    exporter.parameters()['includeMeasurementResults'] = True
+    exporter.export(toBytes=True)
+    (height, scrollbar_visible), = rendered
+    assert height > screen_geometry.height() and not scrollbar_visible
+    assert overlay.geometry() == screen_geometry
